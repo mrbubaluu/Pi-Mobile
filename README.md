@@ -371,6 +371,8 @@ systemctl --user disable --now pi-mobile.service
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
 
+Pi Mobile 0.8.4 suaviza la sombra radial del nombre del modelo en la cabecera del chat. Solo requiere actualizar la APK.
+
 Pi Mobile 0.8.3 añade un selector RGB para personalizar el color de acento y mejora el contraste de la cabecera del chat. Solo requiere actualizar la APK.
 
 Pi Mobile 0.8.2 ajusta la sombra del avatar de llamada: se concentra alrededor del avatar y se desvanece hacia fuera. Solo requiere actualizar la APK.

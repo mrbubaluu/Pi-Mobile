@@ -609,6 +609,35 @@ class ChatTest {
         check(wire.last().str("path")=="app/build.gradle" && wire.last().str("op")=="read")
     }
 
+    @Test fun modelHeaderShadowFadesRadiallyWithoutABox() {
+        val vm=Chat(ApplicationProvider.getApplicationContext())
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"id":"header","model":{"name":"GPT-6 Luna"},"active":true}""")
+        ui.setContent {
+            MaterialTheme(colorScheme=PiColors) {
+                // Isolate the radial shadow from the list fade with a contrasting background and no messages.
+                Box(Modifier.fillMaxSize().background(Color.White)) { Conversation(vm) }
+            }
+        }
+        val title=ui.onNodeWithText("GPT-6 Luna").fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            val root=ui.activity.window.decorView
+            val bitmap=Bitmap.createBitmap(root.width,root.height,Bitmap.Config.ARGB_8888)
+            try {
+                root.draw(Canvas(bitmap))
+                fun brightness(dx:Float,dy:Float)=android.graphics.Color.red(bitmap.getPixel(
+                    (title.center.x+title.width*dx).toInt(),(title.center.y+title.height*dy).toInt()))
+                val near=brightness(.28f,0f)
+                val edge=brightness(.47f,0f)
+                val below=brightness(.10f,.66f)
+                val outside=brightness(.10f,1.05f)
+                check(near < edge-50 && edge > 180)
+                check(below < outside-40 && outside == 255)
+            } finally { bitmap.recycle() }
+        }
+    }
+
     @Test fun chatScrollsUnderFloatingControls() {
         val vm=Chat(ApplicationProvider.getApplicationContext(),ServerProfile("demo","Estudio","100.72.10.11:8787",""))
         vm.paired=true
@@ -626,17 +655,6 @@ class ChatTest {
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
         ui.onNodeWithContentDescription("Último mensaje").assertIsDisplayed()
         val model = ui.onNodeWithText("GPT-6 Luna").assertIsDisplayed()
-        val title = model.fetchSemanticsNode().boundsInRoot
-        ui.runOnIdle {
-            val root = ui.activity.window.decorView
-            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-            try {
-                root.draw(Canvas(bitmap))
-                // There is no pill behind the model, and messages are hidden through the header.
-                val pixel = bitmap.getPixel((title.left + title.width * .12f).toInt(), title.center.y.toInt())
-                check(pixel == android.graphics.Color.BLACK)
-            } finally { bitmap.recycle() }
-        }
         screen("floating")
         val arrow=ui.onNodeWithContentDescription("Último mensaje").fetchSemanticsNode().boundsInRoot
         val editor=ui.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot

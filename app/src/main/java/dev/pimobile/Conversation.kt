@@ -12,7 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
@@ -86,11 +88,10 @@ fun Conversation(vm:Chat) {
         var footerHeight by remember { mutableStateOf(116.dp) }
         if (vm.rows.isNotEmpty()) {
             Messages(vm,headerHeight,footerHeight)
-            // Keep the title legible over scrolling messages. The fade starts below the header and has no touch target.
-            val backdrop = Bg
-            Spacer(Modifier.fillMaxWidth().height(headerHeight+36.dp).background(Brush.verticalGradient(
-                0f to backdrop, .30f to backdrop.copy(alpha=.88f), .65f to backdrop.copy(alpha=.40f),
-                1f to backdrop.copy(alpha=0f), startY=with(density) { headerHeight.toPx() }
+            // Paint over the list, below the controls. The fade has no touch target.
+            Spacer(Modifier.fillMaxWidth().height(headerHeight+32.dp).background(Brush.verticalGradient(
+                0f to Bg, .28f to Bg.copy(.88f), .55f to Bg.copy(.68f),
+                .77f to Bg.copy(.30f), 1f to Bg.copy(0f)
             )))
             Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(footerHeight+18.dp)
                 .background(Brush.verticalGradient(0f to Bg.copy(0f), .55f to Bg.copy(.15f), 1f to Bg.copy(.65f))))
@@ -170,13 +171,28 @@ fun Conversation(vm:Chat) {
 @Composable
 private fun Header(vm:Chat) {
     val enabled=vm.ready && !vm.starting
+    val shade=Bg
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp).heightIn(min=54.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.bubble()) {
             Action(icons.Menu,"Conversaciones") {if(enabled) vm.show("chats") else vm.pickServer=true}
             Action(icons.PostAdd,"Nuevo chat",enabled=enabled) {vm.open(vm.project)}
         }
-        Column(Modifier.weight(1f).padding(horizontal=6.dp).clip(CircleShape)
+        Column(Modifier.weight(1f).padding(horizontal=6.dp)
+            // Draw outside the ripple clip so the shadow can fade past the top and bottom of the title.
+            .drawWithCache {
+                val origin = Offset(size.width / 2f, size.height / 2f)
+                val radius = origin.x.coerceAtLeast(1f)
+                val shadow = Brush.radialGradient(
+                    0f to shade, .38f to shade.copy(alpha=.94f), .68f to shade.copy(alpha=.50f),
+                    1f to shade.copy(alpha=0f), center=origin, radius=radius
+                )
+                onDrawBehind {
+                    scale(scaleX=1f, scaleY=size.height * .95f / radius, pivot=origin) {
+                        drawCircle(shadow, radius=radius, center=origin)
+                    }
+                }
+            }.clip(CircleShape)
             .clickable(enabled=enabled){vm.show("models")}.padding(vertical=5.dp,horizontal=6.dp),
             horizontalAlignment=Alignment.CenterHorizontally) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
