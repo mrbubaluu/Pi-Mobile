@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
@@ -169,6 +171,31 @@ class ChatTest {
         ui.onNodeWithContentDescription("Llamar a Pi").assertDoesNotExist()
         ui.runOnIdle { vm.voiceAvailable=false }
         ui.onNodeWithContentDescription("Llamar a Pi").assertDoesNotExist()
+    }
+
+    @Test fun callAvatarShadowFadesAwayFromAvatarCenter() {
+        val vm = Chat(ApplicationProvider.getApplicationContext(), ServerProfile("avatar-shadow", "Estudio", "localhost", ""))
+        val call = VoiceCall(vm, FakeCallAudio())
+        ui.setContent {
+            Box(Modifier.fillMaxSize().background(Color.White)) {
+                CallAvatarLayer(vm, call, CallAvatarPresets.first(), 60.dp, 200.dp, Modifier.matchParentSize())
+            }
+        }
+        val center = ui.onNodeWithContentDescription("Avatar de llamada: Órbita azul").fetchSemanticsNode().boundsInRoot.center
+        ui.runOnIdle {
+            val root = ui.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            try {
+                root.draw(Canvas(bitmap))
+                fun brightness(dx: Float, dy: Float) = android.graphics.Color.red(bitmap.getPixel(
+                    (center.x + root.width * dx).toInt(), (center.y + root.width * dy).toInt()))
+                val near = brightness(.27f, 0f)
+                val mid = brightness(.39f, 0f)
+                val far = brightness(0f, -.58f)
+                check(near < 125 && mid > near + 30 && far > mid + 40)
+                check(kotlin.math.abs(brightness(0f, -.27f) - brightness(0f, .27f)) <= 3)
+            } finally { bitmap.recycle() }
+        }
     }
 
     @Test fun callAvatarKeepsChatScrollableAndPresetsDoNotChangeTheCall() {

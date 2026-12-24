@@ -22,8 +22,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -70,7 +71,7 @@ internal fun CallAvatarLayer(vm: Chat, call: VoiceCall, avatar: CallAvatar, head
     val level = if (motion == AvatarMotion.Hearing) sqrt(call.level.coerceIn(0f, 1f)) else 0f
     val base by animateFloatAsState(motion.size + .24f * level, spring(stiffness = Spring.StiffnessMediumLow), label = "Tamaño del avatar")
     val opacity by animateFloatAsState(motion.opacity, label = "Opacidad del avatar")
-    val shade by animateFloatAsState(if (motion == AvatarMotion.Muted) .15f else .28f, label = "Sombreado del chat")
+    val shade by animateFloatAsState(if (motion == AvatarMotion.Muted) .55f else 1f, label = "Sombreado del chat")
     val phase by rememberAvatarPhase()
     val textPulse = remember(call) { FloatAnimation(0f) }
     LaunchedEffect(vm, call) {
@@ -88,10 +89,18 @@ internal fun CallAvatarLayer(vm: Chat, call: VoiceCall, avatar: CallAvatar, head
             textPulse.animateTo(0f, tween(560))
         }
     }
-    BoxWithConstraints(modifier.drawBehind { drawRect(Bg.copy(alpha = shade)) }.padding(top = header, bottom = footer),
-        contentAlignment = Alignment.Center) {
-        val diameter = minOf(210.dp, maxWidth * .53f, maxHeight * .76f)
-        if (diameter >= 24.dp) {
+    BoxWithConstraints(modifier) {
+        val diameter = minOf(210.dp, maxWidth * .53f, (maxHeight - header - footer) * .76f)
+        if (diameter >= 24.dp) Box(Modifier.matchParentSize().drawWithCache {
+            // Center on the avatar, but paint before padding so the falloff isn't cut at the controls.
+            val focus = Offset(size.width / 2f, (size.height + (header - footer).toPx()) / 2f)
+            val shadow = Brush.radialGradient(
+                0f to Bg.copy(alpha = .80f), .34f to Bg.copy(alpha = .73f),
+                .56f to Bg.copy(alpha = .44f), .80f to Bg.copy(alpha = .12f), 1f to Bg.copy(alpha = 0f),
+                center = focus, radius = diameter.toPx() * 1.2f
+            )
+            onDrawBehind { drawRect(shadow, alpha = shade) }
+        }.padding(top = header, bottom = footer), contentAlignment = Alignment.Center) {
             CallAvatarArt(avatar, Modifier.size(diameter).graphicsLayer {
                 val wave = sin(phase * motion.rhythm) * motion.amplitude
                 val boost = if (motion == AvatarMotion.Muted) 0f else textPulse.value

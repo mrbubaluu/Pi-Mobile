@@ -293,7 +293,7 @@ Cada sesión admite una terminal a la vez, reservada al dispositivo que la abri�
 
 El botón del **teléfono** abre una llamada en el chat actual, también si Pi ya está trabajando. **No hay revisión antes de enviar**: habla en frases y deja una pausa de aproximadamente un segundo. Qwen interpreta la transcripción antes de enviar la petición al modelo elegido en ese chat sin tocar tu borrador. Durante un turno, toca **Redirigir ⇄** para alternar entre dar indicaciones ahora y ponerlas en cola. Las solicitudes de autorización se resuelven en pantalla, no por voz. La burbuja de la llamada muestra qué está activo: el micrófono, la transcripción local, Qwen, el modelo del chat o la voz de Pi.
 
-El **avatar de llamada** respira sobre el chat, que queda ligeramente sombreado pero se puede seguir desplazando y usando. El avatar se agranda con tu voz, pulsa con los mensajes nuevos y la lectura de Pi, y se reduce en silencio. Toca la **paleta** en la cabecera para elegir Órbita azul, Nube, Pi Bot, Brasa o **Solo chat** (sin avatar ni sombreado). Pulsa ✓ para aplicar la elección.
+El **avatar de llamada** respira sobre el chat. La sombra es más intensa alrededor del avatar y se desvanece hacia fuera, sin impedir que desplaces o uses el chat. El avatar se agranda con tu voz, pulsa con los mensajes nuevos y la lectura de Pi, y se reduce en silencio. Toca la **paleta** en la cabecera para elegir Órbita azul, Nube, Pi Bot, Brasa o **Solo chat** (sin avatar ni sombreado). Pulsa ✓ para aplicar la elección.
 
 Con **Importar GIF** puedes añadir hasta 12 GIF de hasta 8 MB y 1024 píxeles por lado. La galería y tu elección se guardan solo en el móvil. El GIF conserva su animación y reacciona igual que los avatares incluidos. Usa la papelera de la vista previa para eliminar una copia importada sin borrar el original. Si el selector de Android cubre la app, la llamada se cierra como siempre; para importar antes de llamar, ve a **Opciones de Pi → Dictado local → Avatar de llamada**.
 
@@ -366,6 +366,8 @@ systemctl --user disable --now pi-mobile.service
 2. Guarda una copia privada de la configuración y de la firma. Aplica la nueva versión del código al directorio del proyecto. Si has recibido otro bundle, puedes comparar el contenido con `git fetch /ruta/Pi-Mobile.bundle main` y `git log --oneline HEAD..FETCH_HEAD` antes de integrar con `git merge --ff-only FETCH_HEAD`.
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
+
+Pi Mobile 0.8.2 ajusta la sombra del avatar de llamada: se concentra alrededor del avatar y se desvanece hacia fuera. Solo requiere actualizar la APK.
 
 Pi Mobile 0.8.1 añade [avatares reactivos y GIF personalizados](#modo-llamada). Si la llamada ya funciona, basta con actualizar la APK; no hace falta reiniciar el puente.
 
