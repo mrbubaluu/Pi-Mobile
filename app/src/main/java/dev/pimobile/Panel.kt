@@ -32,12 +32,13 @@ private val titles = mapOf(
     "chats" to "Conversaciones", "models" to "Modelo", "projects" to "Proyectos", "settings" to "Opciones de Pi",
     "commands" to "Acciones y comandos", "stats" to "Uso de la sesión", "thinking" to "Razonamiento",
     "queue" to "Cola de mensajes", "fork" to "Crear una rama", "tree" to "Árbol de sesión",
-    "providers" to "Proveedores", "preferences" to "Ajustes de Pi", "native" to "Modo nativo"
+    "usage" to "Uso y créditos", "providers" to "Proveedores", "preferences" to "Ajustes de Pi", "native" to "Modo nativo"
 )
 
 @Composable
 fun Panel(vm:Chat) {
     val page=vm.sheet
+    if(page=="workspace") { ProjectScreen(vm,vm.workspace);return }
     val s=vm.state
     val close={vm.sheet=""}
     val back={vm.previous()}
@@ -63,6 +64,7 @@ fun Panel(vm:Chat) {
                 "chats" -> {
                     item {
                         Group {
+                            Option(icons.Dns,"Servidores",vm.server.name){vm.pickServer=true}
                             Option(icons.Add,"Nuevo chat",vm.project,tone=Mint) {vm.open(vm.project)}
                             Option(icons.FolderOpen,"Cambiar proyecto") {vm.show("projects")}
                         }
@@ -107,10 +109,13 @@ fun Panel(vm:Chat) {
                 "settings" -> {
                     item {
                         Group {
+                            Option(icons.Dns,"Servidores",vm.server.name+" · "+vm.server.host){vm.pickServer=true}
                             Option(icons.Terminal,"Modo nativo","Pi o Bash en "+vm.project,tone=Mint){vm.show("native")}
+                            ProjectLinks(vm)
                         }
                         Section("Agente")
                         Group {
+                            Option(icons.Insights,"Uso y créditos",s.optJSONObject("model")?.str("provider").orEmpty()){vm.show("usage")}
                             Option(icons.Hub,"Proveedores","Claves de API, OAuth y modelos locales"){vm.show("providers")}
                             Option(icons.Tune,"Ajustes de Pi","Preferencias globales del servidor"){vm.show("preferences")}
                             Option(icons.AutoAwesome,"Modelo",vm.model){vm.show("models")}
@@ -122,10 +127,12 @@ fun Panel(vm:Chat) {
                             Option(icons.Terminal,"Acciones y comandos"){vm.show("commands")}
                             Option(icons.Refresh,"Recargar Pi","Volver a abrir la sesión actual"){vm.reloadPi()}
                         }
+                        if(vm.voiceAvailable) {
                         Section("Dictado local")
                         Group {
                             Option(icons.MicNone,"Rápido","Parakeet v3 · Detección automática",!vm.precise) { vm.voiceQuality(false) }
                             Option(icons.RecordVoiceOver,"Mayor precisión","Whisper Turbo · Español · Requiere más tiempo",vm.precise) { vm.voiceQuality(true) }
+                        }
                         }
                         Section("Conversación")
                         Group {
@@ -144,7 +151,7 @@ fun Panel(vm:Chat) {
                         }
                         Section("Conexión")
                         Group {
-                            Option(icons.Dns,BuildConfig.HOST,"Tailscale · Reconectar"){close();vm.connect()}
+                            Option(icons.Refresh,vm.server.host,"Tailscale · Reconectar"){close();vm.connect()}
                             Option(icons.Logout,"Desvincular este móvil",tone=Red){choose("forget")}
                         }
                     }
@@ -165,14 +172,15 @@ fun Panel(vm:Chat) {
                                 vm.send("set_follow_up_mode","mode" to if(it) "all" else "one-at-a-time")
                             }
                         }
+                        if(s.strings("queued").isNotEmpty()) Option(icons.Undo,"Recuperar en el borrador","Retira los mensajes pendientes de la cola"){vm.send("clear_queue")}
                         Section("Pendientes · "+s.strings("queued").size)
                     }
                     items(s.strings("queued")) {Text(it,Modifier.padding(14.dp),color=Ink)}
                 }
                 "thinking" -> {
                     val levels = listOf("off" to "Desactivado","minimal" to "Mínimo","low" to "Bajo",
-                        "medium" to "Medio","high" to "Alto","xhigh" to "Máximo")
-                    item {Section("Pi ajustará el nivel a los que admite el modelo")}
+                        "medium" to "Medio","high" to "Alto","xhigh" to "Muy alto","max" to "Máximo").filter { !s.has("levels") || it.first in s.strings("levels") }
+                    item {Section("Niveles compatibles con "+vm.model)}
                     item {
                         Group {
                             levels.forEach { (key,title) ->
@@ -187,6 +195,7 @@ fun Panel(vm:Chat) {
                     item {
                         Group {
                             Option(icons.Terminal,"Modo nativo","Pi o terminal Bash",tone=Mint){vm.show("native")}
+                            ProjectLinks(vm)
                             Option(icons.Code,"Ejecutar un comando","! incluye la salida en el contexto. !! la excluye.") {
                                 vm.draft="!"; close()
                             }
@@ -229,6 +238,7 @@ fun Panel(vm:Chat) {
                         Option(icons.AccountTree,entry.str("text")) {vm.send("fork","entryId" to entry.str("entryId"));close()}
                     }
                 }
+                "usage" -> item { ProviderUsage(vm) }
                 "stats" -> item { Stats(vm.stats) }
             }
         }

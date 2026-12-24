@@ -19,9 +19,17 @@ fun JSONObject.strings(key:String) = optJSONArray(key).let { a ->
     List(a?.length() ?: 0) { a!!.getString(it) }
 }
 
-class Chat(app: Application) : AndroidViewModel(app) {
-    private val vault = Vault(app)
-    private val client by lazy { pinnedClient() }
+class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : AndroidViewModel(app) {
+    private val vault = Vault(app,server.id)
+    private val client by lazy { pinnedClient(server.cert) }
+    var pickServer by mutableStateOf(false)
+    var voiceAvailable by mutableStateOf(true)
+    var piVersion by mutableStateOf("")
+    var usage by mutableStateOf(JSONObject())
+    var fetchingUsage by mutableStateOf(false)
+    var workspace by mutableStateOf(ProjectBrowser(this))
+        private set
+    val canChangeServer get() = !recording && !transcribing && !sending && !starting && !saving
     private var token = vault.read()
     private var socket: WebSocket? = null
     private var retry: Job? = null
@@ -89,11 +97,11 @@ class Chat(app: Application) : AndroidViewModel(app) {
         ready = false
         terminalFrame=null
         connection = "Conectando…"
-        if (BuildConfig.CERT.isEmpty()) { connection = "Falta el certificado del servidor"; return }
-        val url = "wss://" + BuildConfig.HOST + "/v1"
+        if (server.cert.isEmpty()) { connection = "Falta el certificado del servidor"; return }
+        val url = "wss://" + server.host + "/v1"
         socket = client.newWebSocket(Request.Builder().url(url).build(), object: WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val auth = JSONObject().put("type","auth")
+                val auth = JSONObject().put("type","auth").put("deviceName",android.os.Build.MODEL)
                 if (code.isBlank()) auth.put("token", token) else auth.put("code",code)
                 webSocket.send(auth.toString())
             }
@@ -124,6 +132,8 @@ class Chat(app: Application) : AndroidViewModel(app) {
             if(dialog=="oauth") { dialog=""; oauth=JSONObject(); notice="Se interrumpió el acceso al proveedor" }
             loadingOlder = false
             transcribing = false
+            fetchingUsage=false
+            workspace.disconnect()
             if (code == 4003) {
                 forget()
                 connection = "Código incorrecto, caducado o acceso revocado"
@@ -140,11 +150,15 @@ class Chat(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun restoreDraft(id:String,text:String) { drafts[id]=text }
+
     fun forget() {
         retry?.cancel()
         socket?.close(1000,null)
         socket = null
-        vault.prefs.edit().clear().apply()
+        vault.clear()
+        workspace=ProjectBrowser(this)
+        usage=JSONObject()
         token = null
         paired = false
         ready = false
@@ -173,6 +187,7 @@ class Chat(app: Application) : AndroidViewModel(app) {
         fields.forEach { (k,v) -> msg.put(k,v) }
         if (socket?.send(msg.toString()) != true) {
             notice = "Sin conexión con el servidor"
+            if(type=="workspace") workspace.disconnect()
             sending = false
         }
     }
@@ -196,6 +211,15 @@ class Chat(app: Application) : AndroidViewModel(app) {
                 "/model" -> { draft = ""; show("models"); return }
                 "/resume" -> { draft = ""; show("chats"); return }
                 "/settings" -> { draft = ""; show("settings"); return }
+                "/usage" -> {draft="";show("usage");return}
+                "/git","/ide","/files" -> {draft="";show(if(cmd=="/git") "git" else "files");return}
+                "/thinking" -> {
+                    if(arg.isBlank()) show("thinking")
+                    else if(arg in state.strings("levels")) send("set_thinking_level","level" to arg)
+                    else { notice="Nivel no disponible para este modelo"; return }
+                    draft=""
+                    return
+                }
                 "/session" -> { draft = ""; show("stats"); return }
                 "/compact" -> {
                     if (arg.isBlank()) dialog = "compact" else send("compact","instructions" to arg)
@@ -214,7 +238,7 @@ class Chat(app: Application) : AndroidViewModel(app) {
                 "/help" -> { draft = ""; show("commands"); return }
                 "/login","/logout" -> { draft = ""; show("providers");return }
                 "/reload" -> { draft=""; reloadPi();return }
-                "/scoped-models","/trust","/import","/share","/hotkeys","/changelog","/quit" -> {
+                "/bug","/scoped-models","/trust","/import","/share","/hotkeys","/changelog","/quit" -> {
                     if (native(message)) draft=""
                     return
                 }
@@ -237,6 +261,11 @@ class Chat(app: Application) : AndroidViewModel(app) {
     fun show(page:String) {
         path = if(sheet.isEmpty()) emptyList() else path+sheet
         manageError=""
+        if(page=="git" || page=="files") {
+            sheet="workspace"
+            workspace.switch(if(page=="git") "Cambios" else "Archivos")
+            return
+        }
         sheet = page
         when (page) {
             "chats" -> send("list")
@@ -244,8 +273,15 @@ class Chat(app: Application) : AndroidViewModel(app) {
             "fork" -> send("get_fork_messages")
             "tree" -> send("get_tree")
             "stats" -> send("get_session_stats")
+            "usage" -> refreshUsage()
             "providers","preferences","native" -> send("admin")
         }
+    }
+    fun refreshUsage() {
+        if(!ready || fetchingUsage) return
+        fetchingUsage=true
+        usage=JSONObject()
+        send("provider_usage")
     }
     fun previous() {
         sheet=path.lastOrNull().orEmpty()
@@ -300,6 +336,7 @@ class Chat(app: Application) : AndroidViewModel(app) {
         when (msg.str("type")) {
             "welcome" -> {
                 terminalFrames=msg.optBoolean("terminalFrames")
+                voiceAvailable=msg.optBoolean("voice",true)
                 if (msg.has("token")) {
                     token = msg.str("token")
                     if (runCatching { vault.save(token!!) }.isFailure) {
@@ -325,6 +362,7 @@ class Chat(app: Application) : AndroidViewModel(app) {
                 terminalConnection++
                 val next = msg.getJSONObject("state")
                 if (current != next.str("id")) {
+                    if(project!=next.str("project")) workspace=ProjectBrowser(this)
                     drafts[current] = draft
                     draft = drafts[next.str("id")].orEmpty()
                     stats = JSONObject()
@@ -355,6 +393,7 @@ class Chat(app: Application) : AndroidViewModel(app) {
             }
             "terminal_frame" -> if(state.optBoolean("native")) terminalFrame=msg
             "admin" -> {
+                piVersion=msg.str("version")
                 providers=msg.objects("providers")
                 preferences=msg.objects("preferences")
                 nativeCommands=msg.objects("commands")
@@ -381,6 +420,14 @@ class Chat(app: Application) : AndroidViewModel(app) {
             "list" -> sessions = msg.objects("sessions")
             "get_available_models" -> models = msg.objects("models")
             "get_session_stats" -> stats = msg.getJSONObject("stats")
+            "provider_usage" -> {fetchingUsage=false;usage=msg}
+            "workspace" -> if(msg.str("session")==current) workspace.receive(msg)
+            "clear_queue" -> {
+                val recovered=msg.strings("messages")
+                if(recovered.isNotEmpty()) draft=(listOf(draft)+recovered).filter {it.isNotBlank()}.joinToString("\n")
+                notice="Mensajes recuperados en el borrador · "+recovered.size
+                sheet=""
+            }
             "get_fork_messages" -> branches = msg.objects("messages")
             "get_tree" -> tree = msg.objects("entries")
             "export_html" -> notice = "HTML guardado en " + msg.str("path")
@@ -399,10 +446,15 @@ class Chat(app: Application) : AndroidViewModel(app) {
                     return
                 }
                 when (msg.str("action")) {
+                    "workspace" -> {workspace.receive(msg);return}
+                    "provider_usage" -> {fetchingUsage=false;usage=JSONObject().put("error",msg.str("error")); return}
                     "audio" -> transcribing = false
                     "older" -> loadingOlder = false
                     "prompt" -> sending = false
-                    "open" -> { ready = current.isNotBlank(); connection = if (ready) "En línea" else "Error al abrir Pi" }
+                    "open" -> {
+                        if(current.isBlank() && msg.has("lockedProject")) open(msg.str("lockedProject"))
+                        else {ready=current.isNotBlank(); connection=if(ready) "En línea" else "Error al abrir Pi"}
+                    }
                 }
                 notice = msg.str("error")
             }
@@ -447,9 +499,12 @@ class Chat(app: Application) : AndroidViewModel(app) {
         recorder?.stop()
         if (!keep) { recorder = null; recording = false }
     }
-    override fun onCleared() {
+    fun deactivate() {
+        retry?.cancel()
+        viewModelScope.cancel()
         stopRecording(false)
         socket?.cancel()
         socket = null
     }
+    override fun onCleared() = deactivate()
 }

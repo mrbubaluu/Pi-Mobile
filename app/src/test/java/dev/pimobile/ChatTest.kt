@@ -48,14 +48,15 @@ class ChatTest {
     }
 
     @Test fun pairingAndChat() {
-        val vm = Chat(ApplicationProvider.getApplicationContext())
+        val vm = Chat(ApplicationProvider.getApplicationContext(),
+            ServerProfile("demo","Estudio","100.72.10.11:8787",""))
         render(vm)
         ui.onNodeWithText("Vincular dispositivo").assertIsNotEnabled()
         screen("pairing")
         ui.onNode(hasSetTextAction()).performTextInput("12345678")
         ui.onNodeWithText("Vincular dispositivo").assertIsEnabled()
         ui.runOnIdle {
-            vm.state = JSONObject("""{"project":"workbench","id":"session","model":{"name":"Amazon: Nova 2 Lite"}}""")
+            vm.state = JSONObject("""{"project":"workbench","id":"session","model":{"provider":"openrouter","name":"Amazon: Nova 2 Lite"}}""")
             vm.paired=true
             vm.ready=true
         }
@@ -74,6 +75,15 @@ class ChatTest {
         screen("tools")
         ui.onNodeWithContentDescription("Opciones de Pi").performClick()
         screen("settings")
+        ui.onNodeWithText("Uso y créditos").performClick()
+        ui.runOnIdle {
+            vm.fetchingUsage=false
+            vm.usage=JSONObject("""{"provider":"openrouter","account":{"balance":12.5,"unit":"USD","keyLimit":10,"keyRemaining":8.4,"monthly":1.6},"local":{"responses":4,"tokens":12570,"cost":0.012},"at":1798100400000}""")
+        }
+        ui.onNodeWithText("Saldo de la cuenta").assertIsDisplayed()
+        ui.onNodeWithText("Límite restante").assertIsDisplayed()
+        screen("usage")
+        ui.onNodeWithContentDescription("Volver").performClick()
         ui.runOnIdle {
             vm.providers=listOf(
                 JSONObject("""{"id":"openai","name":"OpenAI","api":true,"stored":true}"""),
@@ -82,7 +92,7 @@ class ChatTest {
             )
             vm.nativeCommands=listOf("settings","model","login","hotkeys","tree").map { JSONObject().put("name",it) }
         }
-        ui.onNodeWithText("Proveedores").performClick()
+        ui.onNodeWithText("Proveedores").performScrollTo().performClick()
         screen("providers")
         ui.onNodeWithText("Añadir proveedor personalizado").performClick()
         ui.onNodeWithText("Nuevo proveedor").assertExists()
@@ -101,7 +111,7 @@ class ChatTest {
         ui.onNodeWithText("Abrir terminal Bash").assertIsDisplayed()
         screen("terminal")
         ui.onNodeWithContentDescription("Volver").performClick()
-        ui.onNodeWithText("Ajustes de Pi").assertIsDisplayed()
+        ui.onNodeWithText("Ajustes de Pi").performScrollTo().assertIsDisplayed()
     }
 
     @Test @Config(qualifiers="w320dp-h596dp-xhdpi")
@@ -124,7 +134,7 @@ class ChatTest {
         centered("Pi")
         ui.onNodeWithContentDescription("Opciones de Pi").performClick()
         centered("Opciones de Pi")
-        ui.onNodeWithText("Ajustes de Pi").performClick()
+        ui.onNodeWithText("Ajustes de Pi").performScrollTo().performClick()
         centered("Ajustes de Pi")
         screen("preferences")
         ui.onNodeWithText("Filtro del árbol").performScrollTo().performClick()
@@ -132,12 +142,46 @@ class ChatTest {
         ui.onNodeWithText("Guardar").assertIsEnabled()
         ui.onNodeWithText("Cancelar").performClick()
         ui.onNodeWithContentDescription("Volver").performClick()
-        ui.onNodeWithText("Proveedores").performClick()
+        ui.onNodeWithText("Proveedores").performScrollTo().performClick()
         ui.onNodeWithText("Añadir proveedor personalizado").performClick()
         centered("Nuevo proveedor")
         ui.onNodeWithText("Admite razonamiento").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Cancelar").assertIsDisplayed()
         ui.onNodeWithText("Guardar").assertIsDisplayed()
+    }
+
+    @Test fun multipleServerProfilesAreIsolated() {
+        val app=ApplicationProvider.getApplicationContext<android.app.Application>()
+        val store=app.getSharedPreferences("pi-servers",android.content.Context.MODE_PRIVATE)
+        store.edit().putString("profiles","[]").commit()
+        val ip="100.72.10.11"
+        val cert=ProcessBuilder("openssl","req","-new","-x509","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1",
+            "-nodes","-keyout","/dev/null","-outform","DER","-days","1","-subj","/CN=test","-addext","subjectAltName=IP:"+ip)
+            .start().inputStream.readBytes()
+        val profile="pimobile-v1|"+ip+":8787|"+java.util.Base64.getEncoder().encodeToString(cert)
+        val f=Fleet(app)
+        check(runCatching {f.add("Web",profile.replace(ip,"8.8.8.8"))}.isFailure)
+        check(runCatching {f.add("Otro",profile.replace(ip,"100.72.10.12"))}.isFailure)
+        f.add("Estudio",profile)
+        val first=f.profiles.single()
+        f.chat!!.voiceQuality(true)
+        check(runCatching {f.add("Duplicado",profile)}.isFailure)
+        f.add("Portátil",profile.replace(":8787|",":9797|"))
+        check(!f.chat!!.precise)
+        check(Fleet(app).chat?.server?.name=="Portátil")
+        f.select(first)
+        check(f.chat!!.precise)
+        ui.setContent {MaterialTheme(colorScheme=PiColors) {FleetScreen(f)}}
+        ui.onNodeWithText("Cambiar o añadir servidor").performClick()
+        ui.onNodeWithText("Portátil").assertIsDisplayed()
+        screen("servers")
+        ui.onNodeWithText("Portátil").performClick()
+        ui.onNodeWithText(ip+":9797").assertIsDisplayed()
+        ui.runOnIdle {f.remove(f.chat!!.server)}
+        check(f.profiles.single()==first && f.chat!!.precise)
+        ui.runOnIdle {f.remove(first)}
+        ui.onNodeWithText("Añadir servidor").assertIsDisplayed()
+        store.edit().clear().commit()
     }
 
     @Test fun nativeViewRendersRealFrameAndAcceptsKeys() {
@@ -193,6 +237,57 @@ class ChatTest {
         ui.runOnIdle {check(wire.last().str("data")=="/model\r")}
     }
 
+    @Test fun projectBrowser() {
+        val vm=Chat(ApplicationProvider.getApplicationContext())
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"project":"Estudio","id":"session"}""")
+        render(vm)
+        ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+        ui.onNodeWithText("Git").performClick()
+        val b=vm.workspace
+        ui.runOnIdle {
+            b.loading=false
+            b.error=""
+            b.repo="."
+            b.status=JSONObject("""{"branch":"main","head":"df61e492b","name":"Estudio","upstream":"origin/main","ahead":2,"behind":0,
+                "files":[{"path":"app/src/Chat.kt","work":"M"},{"path":"README.md","index":"M"},{"path":"server/files.mjs","work":"?"}],
+                "indexStats":{"added":12,"removed":2},"workStats":{"added":8,"removed":3}}""")
+        }
+        ui.onNodeWithText("Chat.kt").assertIsDisplayed()
+        screen("git")
+        ui.onNodeWithText("Chat.kt").performClick()
+        ui.runOnIdle {
+            b.loading=false
+            b.error=""
+            b.detail=JSONObject("""{"file":{"path":"app/src/Chat.kt"},"area":"work","canStage":true,"patch":"diff --git a/Chat.kt b/Chat.kt\n--- a/Chat.kt\n+++ b/Chat.kt\n@@ -12,4 +12,6 @@\n fun restore() {\n-    open(project)\n+    val id = currentSession()\n+    open(project, id)\n }"}""")
+        }
+        ui.onNodeWithText("Preparar archivo").performClick()
+        ui.onNodeWithText("Cancelar").performClick()
+        screen("diff")
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.onNodeWithText("Archivos").performClick()
+        ui.runOnIdle {
+            b.loading=false
+            b.error=""
+            b.folder=JSONObject("""{"path":"","items":[{"name":"app","path":"app","dir":true},{"name":"server","path":"server","dir":true},{"name":"Chat.kt","path":"Chat.kt","dir":false}]}""")
+        }
+        ui.onNodeWithText("Chat.kt").performClick()
+        ui.runOnIdle {
+            b.loading=false
+            b.error=""
+            b.detail=JSONObject("""{"path":"Chat.kt","size":190,"modified":1798100400000,"text":"package dev.pimobile\n\n// Abrir el proyecto\nclass Chat {\n    val name = \"Estudio\"\n    fun restore() {\n        val id = currentSession()\n        open(project, id)\n    }\n}"}""")
+        }
+        ui.onNodeWithText("package dev.pimobile").assertIsDisplayed()
+        screen("code")
+        ui.onNodeWithContentDescription("Ajustar líneas").performClick()
+        ui.onNodeWithContentDescription("Buscar en el archivo").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("restore")
+        ui.onNodeWithText("1/1").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Revisar con Pi").performClick()
+        check(vm.draft.contains("Chat.kt") && vm.sheet.isEmpty())
+    }
+
     // Optional integration against an explicitly supplied, disposable test device.
     @Test fun livePty() {
         val path=System.getenv("PI_TEST_ACCESS_FILE")
@@ -228,10 +323,42 @@ class ChatTest {
         try {
             ui.runOnIdle { vm.connect() }
             waitFor {vm.ready}
+            ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+            ui.onNodeWithText("Uso y créditos").performClick()
+            waitFor {!vm.fetchingUsage && vm.usage.has("local")}
+            check(vm.usage.has("account"))
+            ui.onNodeWithContentDescription("Volver").performClick()
+            ui.onNodeWithContentDescription("Volver").performClick()
+            val testProject=System.getenv("PI_TEST_PROJECT")
+            if(!testProject.isNullOrBlank()) {
+                ui.runOnIdle {vm.open(testProject)}
+                waitFor {vm.ready && vm.project==testProject}
+                ui.runOnIdle {vm.show("files")}
+                val b=vm.workspace
+                waitFor {!b.loading && b.folder.has("items")}
+                check(b.folder.objects("items").any {it.str("name")=="README.md"})
+                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("README.md"))
+                ui.onNodeWithText("README.md").performClick()
+                waitFor {!b.loading && b.filePath=="README.md"}
+                check(b.detail.str("text").contains("Pi Mobile"))
+                ui.onNodeWithContentDescription("Volver").performClick()
+                ui.onNodeWithText("Cambios").performClick()
+                waitFor {!b.loading && b.status.has("branch")}
+                ui.onNodeWithText("Historial").performClick()
+                waitFor {!b.loading && b.history.has("commits")}
+                val title=b.history.objects("commits").first().str("title")
+                ui.onNodeWithText(title).performClick()
+                waitFor {!b.loading && b.detail.has("patch")}
+                check(b.detail.str("patch").contains("diff --git"))
+                ui.onNodeWithContentDescription("Cerrar").performClick()
+            }
             val session=vm.current
             ui.onNodeWithContentDescription("Terminal").performClick()
             ui.onNodeWithText("Abrir Pi en esta sesión").performClick()
             waitFor {content().length>40}
+            // Pi paints the editor before it accepts commands.
+            Thread.sleep(900)
+            ui.waitForIdle()
             type("/settings")
             waitFor {content().contains("Auto-compact")}
             screen("live-pi")

@@ -65,7 +65,7 @@ val PiColors=darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
-    private val vm: Chat by viewModels()
+    private val fleet: Fleet by viewModels()
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -73,14 +73,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme=PiColors) {
                 Box(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
-                    if (vm.paired) Conversation(vm) else Pairing(vm)
+                    FleetScreen(fleet)
                 }
             }
         }
     }
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && vm.recording) vm.stopRecording(false)
+        if (!isChangingConfigurations) fleet.chat?.stopRecording(false)
     }
 }
 
@@ -106,7 +106,7 @@ fun Action(icon: ImageVector, label:String, tint:Color=Ink, enabled:Boolean=true
     }
 }
 
-fun Modifier.bubble() = this.clip(CircleShape).background(Surface,CircleShape).border(1.dp,Edge,CircleShape)
+fun Modifier.bubble(fill:Color=Surface) = this.clip(CircleShape).background(fill,CircleShape).border(1.dp,Edge,CircleShape)
 
 @Composable
 fun BubbleButton(icon:ImageVector,label:String,enabled:Boolean=true,click:()->Unit) {
@@ -135,14 +135,14 @@ fun Pairing(vm: Chat) {
             textAlign=TextAlign.Center, color=Muted,fontSize=16.sp,lineHeight=23.sp, modifier=Modifier.widthIn(max=360.dp))
         Spacer(Modifier.height(26.dp))
         Column(Modifier.widthIn(max=420.dp).fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface).padding(16.dp),
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface).clickable{vm.pickServer=true}.padding(16.dp),
                 verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.size(42.dp).background(Mint.copy(.1f),CircleShape),contentAlignment=Alignment.Center) {
                     Icon(icons.Dns,null,tint=Mint)
                 }
                 Column(Modifier.padding(start=13.dp).weight(1f)) {
-                    Text("Servidor de Pi",color=Ink,fontWeight=FontWeight.Medium,fontSize=16.sp)
-                    Text(BuildConfig.HOST,color=Muted,fontSize=13.sp,fontFamily=FontFamily.Monospace)
+                    Text(vm.server.name,color=Ink,fontWeight=FontWeight.Medium,fontSize=16.sp)
+                    Text(vm.server.host,color=Muted,fontSize=13.sp,fontFamily=FontFamily.Monospace)
                 }
                 Icon(icons.Lock,null,tint=Muted,modifier=Modifier.size(18.dp))
             }
@@ -178,7 +178,11 @@ fun Pairing(vm: Chat) {
                 }
             }
         }
-        Spacer(Modifier.height(27.dp))
+        TextButton(onClick={vm.pickServer=true},modifier=Modifier.padding(top=10.dp)) {
+            Icon(icons.Dns,null,tint=Mint,modifier=Modifier.size(19.dp))
+            Text("Cambiar o añadir servidor",color=Mint,modifier=Modifier.padding(start=9.dp))
+        }
+        Spacer(Modifier.height(10.dp))
         Text("Para obtener el código, ejecuta en el servidor",color=Muted,fontSize=13.sp,textAlign=TextAlign.Center)
         val clipboard = LocalClipboardManager.current
         Row(Modifier.clip(CircleShape).clickable {clipboard.setText(AnnotatedString("~/.local/bin/pi-mobile pair"))}.padding(9.dp),

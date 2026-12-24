@@ -18,9 +18,9 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 // A private trust store contains only the server certificate. Keep OkHttp's IP/SAN checks.
-fun pinnedClient(): OkHttpClient {
+fun pinnedClient(certificate:String=BuildConfig.CERT): OkHttpClient {
     val cert = CertificateFactory.getInstance("X.509").generateCertificate(
-        Base64.decode(BuildConfig.CERT, Base64.DEFAULT).inputStream()
+        Base64.decode(certificate, Base64.DEFAULT).inputStream()
     )
     val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
         load(null)
@@ -39,16 +39,22 @@ fun pinnedClient(): OkHttpClient {
         .build()
 }
 
-class Vault(context: Context) {
-    val prefs = context.getSharedPreferences("pi", Context.MODE_PRIVATE)
+class Vault(context: Context,profile:String="default") {
+    private val suffix=if(profile=="default") "" else "-"+profile
+    private val alias="pi-mobile"+suffix
+    val prefs = context.getSharedPreferences("pi"+suffix, Context.MODE_PRIVATE)
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey("pi-mobile", null) as? SecretKey)?.let { return it }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
         val gen = KeyGenerator.getInstance("AES", "AndroidKeyStore")
-        gen.init(KeyGenParameterSpec.Builder("pi-mobile", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        gen.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         return gen.generateKey()
+    }
+    fun clear() {
+        prefs.edit().clear().apply()
+        runCatching {KeyStore.getInstance("AndroidKeyStore").apply {load(null)}.deleteEntry(alias)}
     }
     fun save(token: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

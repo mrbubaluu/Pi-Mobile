@@ -39,13 +39,16 @@ private val names=mapOf("ask" to "Preguntar","always" to "Siempre","never" to "N
     "light" to "Claro","none" to "Ninguna","tree" to "Árbol","fork" to "Rama",
     "default" to "Predeterminado","no-tools" to "Sin herramientas","user-only" to "Solo usuario",
     "labeled-only" to "Con etiqueta","off" to "Desactivado","minimal" to "Mínimo","low" to "Bajo",
-    "medium" to "Medio","high" to "Alto","xhigh" to "Máximo")
+    "medium" to "Medio","high" to "Alto","xhigh" to "Muy alto","max" to "Máximo",
+    "true" to "Activado","false" to "Desactivado","header" to "Solo cabecera","regular" to "Clásico",
+    "fullscreen" to "Pantalla completa","streaming" to "Durante la respuesta","final" to "Al terminar",
+    "idle" to "También en reposo","hidden" to "Oculta","transcript" to "Transcripción","resume-hint" to "Cómo reanudar")
 
 fun LazyListScope.management(vm:Chat,page:String,query:String,change:(String)->Unit) {
     when(page) {
         "native" -> {
             item {
-                Intro(icons.Terminal,"Terminal del servidor",vm.project+" · Tailscale")
+                Intro(icons.Terminal,"Terminal del servidor",vm.project+" · Pi "+vm.piVersion)
                 Spacer(Modifier.height(10.dp))
                 Group {
                     Option(icons.AutoAwesome,"Abrir Pi en esta sesión","Interfaz interactiva de Pi",tone=Mint){vm.native()}
@@ -120,11 +123,13 @@ private fun Preference(vm:Chat,f:JSONObject) {
 
 private fun nativeHint(cmd:JSONObject):String = when(cmd.str("name")) {
     "settings"->"Preferencias originales"
+    "thinking"->"Nivel de razonamiento"
+    "bug"->"Enviar un informe a los desarrolladores de Pi"
     "model"->"Elegir modelo"
     "scoped-models"->"Modelos que se alternan con Ctrl+P"
     "export"->"Exportar HTML o JSONL"
     "import"->"Importar un archivo de sesión"
-    "share"->"Compartir en un gist secreto de GitHub"
+    "share"->"Compartir en Radius o GitHub"
     "copy"->"Copiar en el servidor"
     "name"->"Renombrar el chat"
     "session"->"Información de la sesión"

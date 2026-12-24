@@ -144,6 +144,7 @@ fun NativeScreen(vm:Chat) {
                         vm.notice=""
                         if(!vm.ready) vm.connect() else retry++
                     }){Text("Reconectar")}
+                    if(!vm.ready) TextButton(onClick={vm.pickServer=true}){Text("Servidores")}
                 }
             }
             if(frame!=null && frame.optInt("offset")>0) {

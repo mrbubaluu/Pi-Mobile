@@ -74,6 +74,7 @@ fun Conversation(vm:Chat) {
         }
         val state = vm.state
         val status = when {
+            state.optBoolean("terminalLocked") -> "Otro móvil está usando esta terminal"
             state.optBoolean("compacting") -> "Compactando contexto"
             state.optBoolean("bash") -> "Ejecutando en el servidor"
             state.str("retry").isNotBlank() -> state.str("retry")
@@ -118,7 +119,7 @@ private fun Header(vm:Chat) {
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp).heightIn(min=54.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.bubble()) {
-            Action(icons.Menu,"Conversaciones",enabled=enabled) {vm.show("chats")}
+            Action(icons.Menu,"Conversaciones") {if(enabled) vm.show("chats") else vm.pickServer=true}
             Action(icons.PostAdd,"Nuevo chat",enabled=enabled) {vm.open(vm.project)}
         }
         Column(Modifier.weight(1f).padding(horizontal=6.dp).clip(RoundedCornerShape(24.dp))
@@ -182,7 +183,7 @@ private fun Welcome(vm:Chat) {
 @Composable
 fun Composer(vm:Chat, record:()->Unit) {
     val focus = LocalFocusManager.current
-    val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.state.optBoolean("bash")
+    val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
         .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
         if (vm.recording) {
@@ -220,10 +221,10 @@ fun Composer(vm:Chat, record:()->Unit) {
                 Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
                     Action(icons.Add,"Acciones",enabled=vm.ready) {vm.show("commands")}
                 }
-                Text(vm.project, color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+                Text(vm.server.name+" · "+vm.project, color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
                     modifier=Modifier.weight(1f).clip(CircleShape).clickable(enabled=vm.ready) {vm.show("projects")}.padding(6.dp))
-                Action(icons.MicNone,"Grabar audio",enabled=canSend){focus.clearFocus();record()}
-                if (vm.busy) {
+                if(vm.voiceAvailable) Action(icons.MicNone,"Grabar audio",enabled=canSend){focus.clearFocus();record()}
+                if (vm.busy && !vm.state.optBoolean("terminalLocked")) {
                     FilledIconButton(onClick={
                         vm.send(when {
                             vm.state.optBoolean("bash") -> "abort_bash"
