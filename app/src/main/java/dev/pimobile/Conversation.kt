@@ -144,8 +144,10 @@ fun Conversation(vm:Chat) {
                     Action(icons.Close,"Cerrar aviso") {vm.notice=""}
                 }
             }
-            if (call != null) CallControls(vm, call)
-            else Composer(vm, phone={confirmCall=true}) {
+            if (call != null) {
+                CallPresence(vm, call)
+                CallControls(vm, call)
+            } else Composer(vm, phone={confirmCall=true}) {
                 if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.record()
                 else mic.launch(Manifest.permission.RECORD_AUDIO)
             }

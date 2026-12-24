@@ -53,7 +53,7 @@ class ChatTest {
         vm.paired=true
         vm.ready=true
         vm.callAgentAvailable=true
-        collectWire(vm)
+        val wire=collectWire(vm)
         vm.rows.add(JSONObject("""{"id":"1","role":"user","text":"Cambia el título y comprueba que las pruebas siguen pasando."}"""))
         vm.rows.add(JSONObject("""{"id":"2","role":"assistant","text":"He actualizado el título. Voy a ejecutar las pruebas."}"""))
         render(vm)
@@ -62,8 +62,13 @@ class ChatTest {
         ui.onNodeWithText("Cancelar").performClick()
         ui.runOnIdle { vm.startCall(FakeCallAudio()) }
         ui.onNodeWithContentDescription("Grabar audio").assertDoesNotExist()
+        ui.onNodeWithText("Qwen local").assertIsDisplayed()
+        ui.runOnIdle { vm.call!!.decision(JSONObject().put("type","call_prepare")
+            .put("request",wire.last { it.str("type")=="call_prepare" }.str("request"))) }
+        ui.onNodeWithText("Está respondiendo · Micrófono activo").assertIsDisplayed()
         ui.onNodeWithContentDescription("Silenciar envíos").performClick()
         ui.onNodeWithText("En silencio · Micrófono activo").assertIsDisplayed()
+        ui.onNodeWithText("Micrófono").assertIsDisplayed()
         screen("call")
         ui.onNodeWithContentDescription("Reactivar envíos").performClick()
         ui.onNodeWithContentDescription("Colgar").performClick()

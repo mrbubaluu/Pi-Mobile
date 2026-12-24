@@ -1,7 +1,9 @@
 package dev.pimobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +47,36 @@ fun CallHeader(vm: Chat) {
 }
 
 @Composable
+fun CallPresence(vm: Chat, call: VoiceCall) {
+    val (actor,status) = when {
+        call.muted -> "Micrófono" to "En silencio · Micrófono activo"
+        call.hearing -> "Micrófono" to "Te escucho…"
+        call.processing -> "Dictado local" to "Transcribiendo…"
+        call.preparing -> "Qwen local" to "Preparando…"
+        call.filtering -> "Qwen local" to "Interpretando…"
+        call.speaking -> "Voz de Pi" to "Pi está hablando"
+        vm.busy -> vm.model to "Está respondiendo · Micrófono activo"
+        else -> "Micrófono" to "Escuchando"
+    }
+    val color = if (call.muted) Red else if(vm.busy && actor==vm.model) Lavender else Mint
+    Box(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp),contentAlignment=Alignment.Center) {
+        Row(Modifier.bubble(Surface).border(1.dp,Edge,CircleShape).padding(horizontal=12.dp,vertical=8.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp),contentAlignment=Alignment.Center) {
+                Box(Modifier.size((25+11*call.level).dp).background(color.copy(.22f),CircleShape))
+                Image(painterResource(R.drawable.icon),null,Modifier.size(24.dp))
+                Box(Modifier.align(Alignment.BottomEnd).size(9.dp).border(1.dp,Surface,CircleShape)
+                    .background(color,CircleShape))
+            }
+            Column(Modifier.padding(horizontal=8.dp)) {
+                Text(actor,color=Ink,fontSize=13.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(status,color=color,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
 fun CallControls(vm: Chat, call: VoiceCall) {
     BackHandler { vm.endCall() }
     val view = LocalView.current
@@ -53,24 +86,8 @@ fun CallControls(vm: Chat, call: VoiceCall) {
         onDispose { view.keepScreenOn = original }
     }
     val color = if (call.muted) Red else Mint
-    val status = when {
-        call.muted -> "En silencio · Micrófono activo"
-        call.hearing -> "Te escucho…"
-        call.processing -> "Transcribiendo…"
-        call.preparing -> "Preparando Qwen local…"
-        call.filtering -> "Qwen · Interpretando…"
-        call.speaking -> "Pi está hablando"
-        else -> "Escuchando"
-    }
-    Column(Modifier.padding(12.dp).fillMaxWidth().background(Surface,RoundedCornerShape(28.dp)).padding(12.dp),
-        horizontalAlignment=Alignment.CenterHorizontally) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Box(Modifier.size(28.dp),contentAlignment=Alignment.Center) {
-                Box(Modifier.size((10+18*call.level).dp).background(color.copy(.3f),CircleShape))
-                Box(Modifier.size(8.dp).background(color,CircleShape))
-            }
-            Text(status,color=color,fontWeight=FontWeight.Medium)
-        }
+    Column(Modifier.padding(horizontal=12.dp).padding(top=4.dp,bottom=12.dp).fillMaxWidth()
+        .background(Surface,RoundedCornerShape(28.dp)).padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         Text(if (call.muted) "Di «Pi, escucha» para volver" else "Di «Pi, silencio» para pausar los envíos",
             color=Muted,fontSize=13.sp)
         if (call.voiceMissing) Text("Sin lectura. Instala una voz de español sin conexión en Android.",
