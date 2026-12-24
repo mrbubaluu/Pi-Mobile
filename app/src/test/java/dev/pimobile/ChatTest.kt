@@ -363,6 +363,46 @@ class ChatTest {
         ui.runOnIdle { check(background==PiColors.background && accent==PiColors.secondary && wire.isEmpty()) }
     }
 
+    @Test fun customRgbCanBeEditedCancelledAndSaved() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = Chat(context, ServerProfile("rgb","Estudio","100.72.10.11:8787",""))
+        vm.paired = true
+        vm.ready = true
+        val settings = AppThemeSettings(context)
+        var applied = Color.Unspecified
+        ui.setContent {
+            PiTheme(dark = true, settings = settings) {
+                applied = Mint
+                Conversation(vm)
+            }
+        }
+        ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+        ui.onNodeWithText("Tema").performClick()
+        val custom = ui.onNodeWithText("Color personalizado (RGB)")
+        custom.performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Valor de Rojo").performTextReplacement("256")
+        ui.onNodeWithText("Aplicar").assertIsNotEnabled()
+        ui.onNodeWithText("Cancelar").performClick()
+        ui.runOnIdle { check(applied == PiColors.secondary && settings.accent == AccentColor.Mint) }
+
+        custom.performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Valor de Rojo").performTextReplacement("240")
+        ui.onNodeWithContentDescription("Ajustar Verde").performSemanticsAction(SemanticsActions.SetProgress) { it(144f) }
+        ui.onNodeWithContentDescription("Valor de Azul").performTextReplacement("200")
+        val preview = ui.onNode(hasText("#F090C8") and hasAnyAncestor(isDialog()))
+        preview.performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Aplicar").assertIsEnabled().performClick()
+        ui.runOnIdle {
+            val expected = RgbAccent(0xF090C8)
+            check(applied == expected.color && AppThemeSettings(context).accent == expected)
+        }
+        custom.performScrollTo().performClick()
+        preview.performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Cancelar").performClick()
+        ui.onNodeWithText("Turquesa · Predeterminado").performScrollTo().performClick()
+        ui.runOnIdle { check(applied == PiColors.secondary && AppThemeSettings(context).accent == AccentColor.Mint) }
+    }
+
     @Test fun pairingAndChat() {
         val vm = Chat(ApplicationProvider.getApplicationContext(),
             ServerProfile("demo","Estudio","100.72.10.11:8787",""))
@@ -585,6 +625,18 @@ class ChatTest {
         render(vm)
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
         ui.onNodeWithContentDescription("Último mensaje").assertIsDisplayed()
+        val model = ui.onNodeWithText("GPT-6 Luna").assertIsDisplayed()
+        val title = model.fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            val root = ui.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            try {
+                root.draw(Canvas(bitmap))
+                // There is no pill behind the model, and messages are hidden through the header.
+                val pixel = bitmap.getPixel((title.left + title.width * .12f).toInt(), title.center.y.toInt())
+                check(pixel == android.graphics.Color.BLACK)
+            } finally { bitmap.recycle() }
+        }
         screen("floating")
         val arrow=ui.onNodeWithContentDescription("Último mensaje").fetchSemanticsNode().boundsInRoot
         val editor=ui.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
@@ -595,6 +647,9 @@ class ChatTest {
         ui.onNodeWithContentDescription("Último mensaje").performClick()
         ui.waitForIdle()
         ui.onNodeWithContentDescription("Último mensaje").assertDoesNotExist()
+        model.performClick()
+        ui.onNodeWithText("Modelo").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Volver").performClick()
         ui.onNodeWithContentDescription("Conversaciones").performClick()
         ui.onNodeWithText("Nuevo proyecto").assertIsDisplayed()
     }

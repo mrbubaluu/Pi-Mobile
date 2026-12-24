@@ -5,9 +5,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 
 val PiColors = darkColorScheme(
@@ -56,13 +58,29 @@ internal enum class ThemeMode(val label: String) {
     }
 }
 
-internal enum class AccentColor(val label: String, private val light: Color, private val dark: Color) {
+internal sealed interface AccentChoice
+
+internal enum class AccentColor(val label: String, private val light: Color, private val dark: Color) : AccentChoice {
     Mint("Turquesa · Predeterminado", LightPiColors.secondary, PiColors.secondary),
     Blue("Azul", Color(0xFF155B91), Color(0xFF9DCFFF)),
     Lilac("Lila", Color(0xFF694298), Color(0xFFD8B8FF)),
     Amber("Ámbar", Color(0xFF805000), Color(0xFFFFCF85));
 
     fun resolve(darkTheme: Boolean): Color = if(darkTheme) dark else light
+}
+
+internal data class RgbAccent(val rgb: Int) : AccentChoice {
+    init { require(rgb in 0..0xFFFFFF) }
+
+    val color get() = Color(rgb or 0xFF000000.toInt())
+    val hex get() = "#" + rgb.toString(16).uppercase().padStart(6, '0')
+
+    companion object {
+        fun parse(value: String): RgbAccent? {
+            if (value.length != 7 || !value.startsWith('#') || value.drop(1).any { it.digitToIntOrNull(16) == null }) return null
+            return value.drop(1).toIntOrNull(16)?.let(::RgbAccent)
+        }
+    }
 }
 
 internal class AppThemeSettings(context: Context) {
@@ -72,19 +90,56 @@ internal class AppThemeSettings(context: Context) {
     var accent by mutableStateOf(readAccent())
         private set
 
-    private fun readAccent(): AccentColor {
-        val saved = prefs.getString("accent", null) ?: prefs.getString("hint", null)
-        return AccentColor.entries.firstOrNull { it.name == saved } ?: AccentColor.Mint
+    private fun readAccent(): AccentChoice {
+        val saved = prefs.getString("accent", null) ?: prefs.getString("hint", null) ?: return AccentColor.Mint
+        return RgbAccent.parse(saved) ?: AccentColor.entries.firstOrNull { it.name == saved } ?: AccentColor.Mint
     }
 
     fun selectMode(value: ThemeMode) {
         mode = value
         prefs.edit().putString("mode", value.name).apply()
     }
-    fun selectAccent(value: AccentColor) {
+    fun selectAccent(value: AccentChoice) {
+        val saved = when (value) {
+            is AccentColor -> value.name
+            is RgbAccent -> value.hex
+        }
         accent = value
-        prefs.edit().putString("accent", value.name).remove("hint").apply()
+        prefs.edit().putString("accent", saved).remove("hint").apply()
     }
+}
+
+internal fun accentScheme(dark: Boolean, accent: AccentChoice): ColorScheme {
+    val base = if (dark) PiColors else LightPiColors
+    if (accent == AccentColor.Mint) return base
+    fun fill(tone: Color) = tone.copy(alpha = if (dark) .16f else .14f).compositeOver(base.surface)
+    val tone = when (accent) {
+        is AccentColor -> accent.resolve(dark)
+        is RgbAccent -> legibleAccent(accent.color, if (dark) Color.White else Color.Black) { candidate ->
+            listOf(base.background, base.surface, base.surfaceVariant, fill(candidate)).all {
+                contrast(candidate, it) >= 4.5f
+            }
+        }
+    }
+    return base.copy(secondary = tone, onSecondaryContainer = tone, secondaryContainer = fill(tone))
+}
+
+private fun contrast(first: Color, second: Color): Float {
+    val a = first.luminance()
+    val b = second.luminance()
+    return (maxOf(a, b) + .05f) / (minOf(a, b) + .05f)
+}
+
+// Preserve the exact RGB when readable. Otherwise find the smallest lightness adjustment for the current theme.
+private fun legibleAccent(raw: Color, neutral: Color, readable: (Color) -> Boolean): Color {
+    if (readable(raw)) return raw
+    var low = 0f
+    var high = 1f
+    repeat(12) {
+        val mid = (low + high) / 2f
+        if (readable(neutral.copy(alpha = mid).compositeOver(raw))) high = mid else low = mid
+    }
+    return neutral.copy(alpha = high).compositeOver(raw)
 }
 
 private val LocalAppThemeSettings = staticCompositionLocalOf<AppThemeSettings?> { null }
@@ -97,15 +152,8 @@ internal fun rememberAppThemeSettings(): AppThemeSettings {
 
 @Composable
 internal fun PiTheme(dark: Boolean, settings: AppThemeSettings, content: @Composable () -> Unit) {
-    val base = if(dark) PiColors else LightPiColors
     val accent = settings.accent
-    val scheme = remember(base, accent) {
-        if (accent == AccentColor.Mint) base else {
-            val tone = accent.resolve(dark)
-            base.copy(secondary = tone, onSecondaryContainer = tone,
-                secondaryContainer = tone.copy(alpha = if (dark) .16f else .14f).compositeOver(base.surface))
-        }
-    }
+    val scheme = remember(dark, accent) { accentScheme(dark, accent) }
     CompositionLocalProvider(LocalAppThemeSettings provides settings) {
         MaterialTheme(colorScheme=scheme, content=content)
     }
@@ -114,6 +162,13 @@ internal fun PiTheme(dark: Boolean, settings: AppThemeSettings, content: @Compos
 @Composable
 internal fun ThemeOptions(editAvatar: () -> Unit) {
     val settings = rememberAppThemeSettings()
+    val dark = !IsLightPi
+    val custom = settings.accent as? RgbAccent
+    var editRgb by rememberSaveable { mutableStateOf(false) }
+    if (editRgb) RgbAccentDialog(custom ?: RgbAccent(Mint.toArgb() and 0xFFFFFF), dark, dismiss = { editRgb = false }) {
+        settings.selectAccent(it)
+        editRgb = false
+    }
     Section("Apariencia")
     Group {
         ThemeMode.entries.forEach { mode ->
@@ -127,11 +182,13 @@ internal fun ThemeOptions(editAvatar: () -> Unit) {
     }
     Section("Color de acento")
     Group {
-        val dark = !IsLightPi
         AccentColor.entries.forEach { accent ->
             Option(icons.Palette,accent.label,selected=settings.accent==accent,tone=accent.resolve(dark)) {
                 settings.selectAccent(accent)
             }
+        }
+        Option(icons.Colorize,"Color personalizado (RGB)",custom?.hex ?: "Elige cualquier color",selected=custom != null) {
+            editRgb = true
         }
     }
     Section("Modo llamada")

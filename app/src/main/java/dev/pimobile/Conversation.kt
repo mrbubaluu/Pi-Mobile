@@ -86,10 +86,11 @@ fun Conversation(vm:Chat) {
         var footerHeight by remember { mutableStateOf(116.dp) }
         if (vm.rows.isNotEmpty()) {
             Messages(vm,headerHeight,footerHeight)
-            // Paint over the list, below the controls. The fade has no touch target.
-            Spacer(Modifier.fillMaxWidth().height(headerHeight+32.dp).background(Brush.verticalGradient(
-                0f to Bg, .28f to Bg.copy(.88f), .55f to Bg.copy(.68f),
-                .77f to Bg.copy(.30f), 1f to Bg.copy(0f)
+            // Keep the title legible over scrolling messages. The fade starts below the header and has no touch target.
+            val backdrop = Bg
+            Spacer(Modifier.fillMaxWidth().height(headerHeight+36.dp).background(Brush.verticalGradient(
+                0f to backdrop, .30f to backdrop.copy(alpha=.88f), .65f to backdrop.copy(alpha=.40f),
+                1f to backdrop.copy(alpha=0f), startY=with(density) { headerHeight.toPx() }
             )))
             Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(footerHeight+18.dp)
                 .background(Brush.verticalGradient(0f to Bg.copy(0f), .55f to Bg.copy(.15f), 1f to Bg.copy(.65f))))
@@ -175,7 +176,7 @@ private fun Header(vm:Chat) {
             Action(icons.Menu,"Conversaciones") {if(enabled) vm.show("chats") else vm.pickServer=true}
             Action(icons.PostAdd,"Nuevo chat",enabled=enabled) {vm.open(vm.project)}
         }
-        Column(Modifier.weight(1f).padding(horizontal=6.dp).bubble()
+        Column(Modifier.weight(1f).padding(horizontal=6.dp).clip(CircleShape)
             .clickable(enabled=enabled){vm.show("models")}.padding(vertical=5.dp,horizontal=6.dp),
             horizontalAlignment=Alignment.CenterHorizontally) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {

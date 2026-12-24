@@ -259,7 +259,7 @@ En **Opciones de Pi → Proveedores** aparecen los proveedores del registro real
 
 **Añadir proveedor personalizado** permite registrar un identificador nuevo, URL base, formato de API, modelos y clave opcional. Para Ollama en el servidor, usa por ejemplo `ollama-local`, `http://localhost:11434/v1`, `openai-completions` y el identificador de un modelo que ya tengas descargado. Las claves se escriben en el almacén de autenticación de Pi. La definición de modelos se añade a `models.json` sin sustituir proveedores existentes. Guardar una clave no comprueba su validez ni consume una petición de inferencia.
 
-**Opciones de Pi → Tema** permite elegir entre Claro, Oscuro y Predeterminado del sistema, cambiar el color de acento (el turquesa que resalta iconos, enlaces y textos) y elegir el avatar o GIF de llamada. Los cambios se aplican en el móvil, para todos los perfiles, sin recargar Pi. La terminal conserva los colores que envía Pi o Bash.
+**Opciones de Pi → Tema** permite elegir entre Claro, Oscuro y Predeterminado del sistema, cambiar el color de acento (el turquesa que resalta iconos, enlaces y textos) y elegir el avatar o GIF de llamada. Puedes elegir un color predefinido o abrir **Color personalizado (RGB)** y ajustar los canales rojo, verde y azul de 0 a 255. Se guarda el RGB elegido; si hace falta para que el texto se lea, la app ajusta el brillo del acento según el tema. Los cambios se aplican en el móvil, para todos los perfiles, sin recargar Pi. La terminal conserva los colores que envía Pi o Bash.
 
 **Opciones de Pi → Ajustes de Pi** incluye 77 campos globales de modelo, razonamiento, red, reintentos, confianza, interfaz, terminal, imágenes, recursos, contexto y herramientas. Cada cambio modifica únicamente el campo elegido con el bloqueo de archivos de Pi. Los ajustes de terminal afectan a la interfaz de Pi, que conserva su propio tema. Pulsa **Recargar Pi** al terminar para aplicar los cambios al chat. Las demás sesiones activas se pueden recargar de forma independiente. Los modelos y niveles de razonamiento ya guardados en una sesión pueden prevalecer sobre los valores por defecto.
 
@@ -370,6 +370,8 @@ systemctl --user disable --now pi-mobile.service
 2. Guarda una copia privada de la configuración y de la firma. Aplica la nueva versión del código al directorio del proyecto. Si has recibido otro bundle, puedes comparar el contenido con `git fetch /ruta/Pi-Mobile.bundle main` y `git log --oneline HEAD..FETCH_HEAD` antes de integrar con `git merge --ff-only FETCH_HEAD`.
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
+
+Pi Mobile 0.8.3 añade un selector RGB para personalizar el color de acento y mejora el contraste de la cabecera del chat. Solo requiere actualizar la APK.
 
 Pi Mobile 0.8.2 ajusta la sombra del avatar de llamada: se concentra alrededor del avatar y se desvanece hacia fuera. Solo requiere actualizar la APK.
 
