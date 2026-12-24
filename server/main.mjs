@@ -1,0 +1,143 @@
+import { createServer } from 'node:https';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID, createHash } from 'node:crypto';
+import { homedir, networkInterfaces } from 'node:os';
+import { WebSocketServer, WebSocket } from 'ws';
+import { Access } from './auth.mjs';
+import { catalog, uuid } from './catalog.mjs';
+import { Session } from './session.mjs';
+import { transcribe, warmVoice, stopVoice } from './voice.mjs';
+import { admin, adminActions, detachAdmin } from './admin.mjs';
+
+const home = process.env.PI_MOBILE_HOME || join(homedir(), '.config/pi-mobile');
+const access = new Access(home);
+if (process.argv[2] === 'pair') {
+  console.log('Código de un solo uso · 10 min · 5 intentos\n' + access.issue());
+  process.exit();
+}
+if (process.argv[2] === 'revoke') {
+  access.revoke();
+  process.exit();
+}
+const file = name => readFileSync(join(home,name));
+const config = {...JSON.parse(file('config.json')), index:new Map()};
+if (config.host !== '127.0.0.1' && !networkInterfaces().tailscale0?.some(a=>a.address===config.host)) {
+  throw Error('Se requiere una dirección local de tailscale0');
+}
+const sessions = new Map();
+const server = createServer({cert:file('cert.pem'), key:file('private.key'), minVersion:'TLSv1.2'},
+  (_,res)=>{ res.writeHead(404); res.end(); });
+const wss = new WebSocketServer({noServer:true, maxPayload:3840000, perMessageDeflate:false});
+server.on('upgrade', (req,socket,head) => {
+  if (req.url !== '/v1' || req.headers.origin || wss.clients.size >= 24) return socket.destroy();
+  wss.handleUpgrade(req,socket,head, ws => wss.emit('connection',ws));
+});
+async function listing() {
+  const all = new Map((await catalog(config)).map(item=>[item.id,item]));
+  for (const [id,session] of sessions) {
+    if (session.first || session.active || session.state.name || !all.has(id)) all.set(id,session.summary());
+  }
+  return [...all.values()].sort((a,b)=>b.modified-a.modified);
+}
+async function open(ws, {project,id}) {
+  if (ws.opening) throw Error('Ya se está abriendo un chat');
+  if (ws.session?.terminal || ws.session?.changing) throw Error('Espera al cambio de sesión o cierra la terminal');
+  if (!Object.hasOwn(config.projects,project)) throw Error('Proyecto no disponible');
+  ws.opening = true;
+  try {
+    if (id && (!uuid.test(id) || !(await listing()).some(x=>x.id===id && x.project===project))) {
+      ws.deliver({type:'missing',project});
+      return;
+    }
+    id ||= randomUUID();
+    let session = sessions.get(id);
+    if (!session) {
+      if (sessions.size >= 6) {
+        const idle = [...sessions.values()].filter(x=>!x.active && (!x.clients.size ||
+          (x === ws.session && x.clients.size === 1))).sort((a,b)=>a.changed-b.changed)[0];
+        if (!idle) throw Error('Hay seis sesiones ocupadas');
+        idle.clients.delete(ws);
+        sessions.delete(idle.id);
+        idle.rpc.close();
+      }
+      session = new Session(config, project, id, sessions);
+      sessions.set(id,session);
+    }
+    await session.ready;
+    session.terminal?.check(ws);
+    if (ws.readyState !== WebSocket.OPEN) return;
+    ws.session?.clients.delete(ws);
+    ws.session = session;
+    session.clients.add(ws);
+    ws.deliver(session.snapshot());
+  } finally { ws.opening = false; }
+}
+
+wss.on('connection', ws => {
+  ws.alive = true;
+  ws.on('pong', ()=>{ ws.alive=true; });
+  ws.on('error', ()=>ws.terminate());
+  const timer = setTimeout(()=>ws.terminate(), 12000);
+  ws.on('close', ()=>{
+    clearTimeout(timer);
+    detachAdmin(ws);
+    ws.session?.terminal?.detach(ws);
+    ws.session?.clients.delete(ws);
+  });
+  ws.deliver = data => {
+    if (ws.bufferedAmount > 6e6) return ws.terminate();
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+  };
+  ws.on('message', async (raw,binary)=>{
+    let msg;
+    try {
+      if (!binary && raw.length < 256000) msg = JSON.parse(raw.toString());
+      if (!ws.authenticated) {
+        const auth = msg?.type === 'auth' && access.authenticate(msg);
+        if (!auth) return ws.close(4003,'Credenciales no válidas');
+        ws.authenticated = true;
+        ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
+        clearTimeout(timer);
+        ws.deliver({type:'welcome', ...auth, projects:Object.keys(config.projects),terminalFrames:true});
+        return;
+      }
+      if (binary) {
+        const target = ws.session;
+        if (!target) throw Error('Abre una sesión');
+        const text = await transcribe(config.python,raw,ws.precise);
+        if (ws.session===target) ws.deliver({type:'transcript',text});
+        return;
+      }
+      if(msg.type==='voice_mode') {ws.precise=msg.precise===true;return;}
+      if (adminActions.has(msg.type)) return await admin(config,ws,msg);
+      if (msg.type === 'list') return ws.deliver({type:'list',sessions:await listing()});
+      if (msg.type === 'open') return await open(ws,msg);
+      if (!ws.session || msg.session !== ws.session.id) throw Error('La conversación ha cambiado');
+      await ws.session.run(msg,ws);
+    } catch (e) {
+      ws.deliver({type:'error', action:binary?'audio':msg?.type, request:msg?.request, error:e.message});
+    }
+  });
+});
+setInterval(()=>{
+  for (const ws of wss.clients) {
+    if (!ws.alive) ws.terminate();
+    else { ws.alive = false; ws.ping(); }
+  }
+  for (const session of sessions.values()) {
+    if (!session.clients.size && !session.active && Date.now()-session.changed>1800000) session.rpc.close();
+  }
+}, 30000).unref();
+process.on('SIGUSR1', ()=>{ for (const ws of wss.clients) ws.close(4003); });
+process.on('SIGTERM', ()=>{
+  stopVoice();
+  for (const s of sessions.values()) {
+    s.rpc?.close();
+    s.terminal?.close();
+  }
+  for (const ws of wss.clients) ws.terminate();
+  server.close();
+});
+warmVoice(config.python);
+server.listen(config.port, config.host, ()=>console.log('Pi Mobile · ' + config.host + ':' + config.port));

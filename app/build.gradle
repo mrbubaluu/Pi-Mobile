@@ -1,0 +1,66 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+def home = file(System.getenv('PI_MOBILE_HOME') ?: System.getProperty('user.home') + '/.config/pi-mobile')
+def profile = new File(home, 'client.properties')
+def props = new Properties()
+if (profile.exists()) profile.withInputStream { props.load(it) }
+def passFile = new File(home, 'signing-password')
+android {
+    namespace 'dev.pimobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.pimobile'
+        minSdk 26
+        targetSdk 35
+        versionCode 3
+        versionName '0.3.0'
+        buildConfigField 'String', 'HOST', '"' + props.getProperty('host', '127.0.0.1:8787') + '"'
+        buildConfigField 'String', 'CERT', '"' + props.getProperty('cert', '') + '"'
+    }
+    signingConfigs {
+        if (passFile.exists()) {
+            personal {
+                storeFile new File(home, 'signing.p12')
+                storePassword passFile.text.trim()
+                keyAlias 'mobile'
+                keyPassword passFile.text.trim()
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+            if (passFile.exists()) signingConfig signingConfigs.personal
+        }
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            maxHeapSize = "1500m"
+        }
+    }
+    buildFeatures { compose true; buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = '17' }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+    implementation platform('androidx.compose:compose-bom:2025.05.01')
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'io.noties.markwon:core:4.6.2'
+    implementation 'io.noties.markwon:ext-strikethrough:4.6.2'
+}

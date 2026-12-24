@@ -1,0 +1,246 @@
+package dev.pimobile
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun Conversation(vm:Chat) {
+    val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    if (vm.dialog in listOf("provider","preference","oauth")) { ManageDialog(vm); return }
+    if (vm.state.optBoolean("native")) { NativeScreen(vm); return }
+    if (vm.sheet.isNotEmpty()) {
+        pages.SaveableStateProvider(vm.sheet) { Panel(vm) }
+        vm.questions.firstOrNull()?.let { q -> key(q.str("id")) { Extension(vm,q) } }
+        return
+    }
+    val context = LocalContext.current
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) vm.record() else vm.notice = "Activa el permiso del micrófono para grabar"
+    }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(vm.sheet,vm.dialog) {
+        if (vm.sheet.isNotEmpty() || vm.dialog.isNotEmpty()) focus.clearFocus()
+    }
+    Column(Modifier.fillMaxSize()) {
+        Header(vm)
+        if(vm.starting) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Ink,trackColor=Surface)
+        if (!vm.ready) {
+            Row(Modifier.fillMaxWidth().background(Raised).clickable { vm.connect() }.padding(9.dp),
+                horizontalArrangement=Arrangement.Center, verticalAlignment=Alignment.CenterVertically) {
+                Text(vm.connection,color=Muted,fontSize=13.sp)
+                Spacer(Modifier.width(10.dp))
+                Icon(icons.Refresh,"Reconectar",tint=Mint,modifier=Modifier.size(17.dp))
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (vm.rows.isNotEmpty()) Messages(vm)
+            else if (vm.ready && !vm.busy) Welcome(vm)
+            else CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp),strokeWidth=2.dp)
+        }
+        val state = vm.state
+        val status = when {
+            state.optBoolean("compacting") -> "Compactando contexto"
+            state.optBoolean("bash") -> "Ejecutando en el servidor"
+            state.str("retry").isNotBlank() -> state.str("retry")
+            vm.busy -> "Pi está trabajando"
+            else -> ""
+        }
+        if (status.isNotBlank()) {
+            Row(Modifier.padding(start=22.dp,end=18.dp,bottom=6.dp).fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth=2.dp)
+                Spacer(Modifier.width(11.dp))
+                Text(status, color=Muted,fontSize=14.sp,modifier=Modifier.weight(1f))
+                if (state.optBoolean("streaming")) {
+                    Text(if (vm.mode=="steer") "Redirigir ▾" else "En cola ▾",color=Mint,fontSize=13.sp,
+                        modifier=Modifier.clickable {vm.show("queue")}.padding(6.dp))
+                }
+            }
+        }
+        (state.strings("widgets") + state.strings("queued")).takeLast(3).forEach {
+            Text(it,color=Lavender,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,
+                modifier=Modifier.padding(horizontal=20.dp,vertical=3.dp).clickable {vm.show("queue")})
+        }
+        if (vm.notice.isNotBlank()) {
+            LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
+            Row(Modifier.padding(horizontal=12.dp,vertical=5.dp).fillMaxWidth().background(Raised,RoundedCornerShape(15.dp)),
+                verticalAlignment=Alignment.CenterVertically) {
+                Text(vm.notice, Modifier.weight(1f).padding(12.dp),fontSize=14.sp,color=Ink,maxLines=5)
+                Action(icons.Close,"Cerrar aviso") {vm.notice=""}
+            }
+        }
+        Composer(vm) {
+            if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.record()
+            else mic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    if (vm.dialog.isNotBlank()) Dialogs(vm)
+    vm.questions.firstOrNull()?.let { q -> key(q.str("id")) { Extension(vm,q) } }
+}
+
+@Composable
+private fun Header(vm:Chat) {
+    val enabled=vm.ready && !vm.starting
+    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp).heightIn(min=54.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.bubble()) {
+            Action(icons.Menu,"Conversaciones",enabled=enabled) {vm.show("chats")}
+            Action(icons.PostAdd,"Nuevo chat",enabled=enabled) {vm.open(vm.project)}
+        }
+        Column(Modifier.weight(1f).padding(horizontal=6.dp).clip(RoundedCornerShape(24.dp))
+            .clickable(enabled=enabled){vm.show("models")}.padding(vertical=4.dp),
+            horizontalAlignment=Alignment.CenterHorizontally) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
+                Box(Modifier.size(18.dp),contentAlignment=Alignment.Center) {
+                    Box(Modifier.size(7.dp).background(if (vm.ready) Mint else Muted,CircleShape))
+                }
+                Text(vm.state.str("extensionTitle").ifBlank {vm.state.str("name").ifBlank {"Pi"}},
+                    fontSize=17.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold,color=Ink,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                Icon(icons.ExpandMore,"Cambiar modelo",tint=Muted,modifier=Modifier.size(18.dp))
+            }
+            Text(vm.model,color=Muted,fontSize=12.sp,lineHeight=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        Row(Modifier.bubble()) {
+            Action(icons.Terminal,"Terminal",enabled=enabled) {vm.show("native")}
+            Action(icons.Tune,"Opciones de Pi",enabled=enabled) {vm.show("settings")}
+        }
+    }
+}
+
+@Composable
+private fun Welcome(vm:Chat) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=24.dp),
+        horizontalAlignment=Alignment.CenterHorizontally) {
+        Spacer(Modifier.weight(1.1f))
+        Brand(62)
+        Spacer(Modifier.height(8.dp))
+        Text("¿Qué hacemos hoy?",color=Ink,letterSpacing=(-.8).sp,fontSize=28.sp,fontWeight=FontWeight.SemiBold,
+            textAlign=TextAlign.Center,lineHeight=34.sp)
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.bubble().clickable{vm.show("projects")}.padding(horizontal=14.dp,vertical=9.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Icon(icons.FolderOpen,null,tint=Mint,modifier=Modifier.size(18.dp))
+            Text(vm.project,color=Ink,fontSize=14.sp,modifier=Modifier.padding(horizontal=9.dp))
+            Icon(icons.ExpandMore,"Cambiar proyecto",tint=Muted,modifier=Modifier.size(17.dp))
+        }
+        Spacer(Modifier.weight(1.6f))
+        val options = listOf(
+            Triple(icons.AccountTree,"Explorar el proyecto","Explícame la estructura de este proyecto y por dónde empezar. No modifiques archivos."),
+            Triple(icons.Difference,"Revisar cambios","Revisa los cambios de Git y señala posibles problemas. No modifiques archivos."),
+            Triple(icons.Terminal,"Ver comandos de Pi","")
+        )
+        Column(Modifier.widthIn(max=450.dp).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            options.forEach { (icon,label,prompt) ->
+                Row(Modifier.fillMaxWidth().bubble()
+                    .clickable {if(prompt.isBlank()) vm.show("commands") else vm.draft=prompt}
+                    .padding(horizontal=17.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(icon,null,tint=Ink,modifier=Modifier.size(21.dp))
+                    Text(label,color=Ink,fontSize=15.sp,modifier=Modifier.weight(1f).padding(horizontal=14.dp))
+                    Icon(icons.NorthEast,null,tint=Muted,modifier=Modifier.size(17.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+    }
+}
+
+@Composable
+fun Composer(vm:Chat, record:()->Unit) {
+    val focus = LocalFocusManager.current
+    val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.state.optBoolean("bash")
+    Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
+        .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
+        if (vm.recording) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Action(icons.DeleteOutline,"Descartar",Red) {vm.stopRecording(false)}
+                Text("%d:%02d".format(vm.seconds/60,vm.seconds%60),color=Ink,fontSize=14.sp)
+                Canvas(Modifier.weight(1f).height(42.dp).padding(horizontal=12.dp)) {
+                    val w = size.width/32
+                    repeat(32) {
+                        val h = (vm.levels.getOrNull(it) ?: 0f) * size.height * .44f + 2.dp.toPx()
+                        drawLine(Mint,Offset(w*it,center.y-h),Offset(w*it,center.y+h),w*.58f,StrokeCap.Round)
+                    }
+                }
+                FilledIconButton(onClick={vm.stopRecording(true)}) {Icon(icons.Check,"Transcribir")}
+            }
+        } else {
+            if (vm.transcribing) {
+                Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                    Text(if(vm.precise) "Whisper Turbo · Transcribiendo…" else "Parakeet · Transcribiendo…",color=Ink,modifier=Modifier.padding(start=10.dp))
+                }
+            } else {
+                BasicTextField(
+                    value=vm.draft, onValueChange={if(it.length<=50000) vm.draft=it},
+                    modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=10.dp),
+                    readOnly=vm.sending, maxLines=6, cursorBrush=SolidColor(Mint),
+                    textStyle=TextStyle(color=Ink,fontSize=17.sp,lineHeight=23.sp),
+                    decorationBox={field ->
+                        if (vm.draft.isEmpty()) Text(if(vm.busy) "Añade una indicación…" else "Mensaje para Pi",color=Muted,fontSize=17.sp)
+                        field()
+                    }
+                )
+            }
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
+                    Action(icons.Add,"Acciones",enabled=vm.ready) {vm.show("commands")}
+                }
+                Text(vm.project, color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+                    modifier=Modifier.weight(1f).clip(CircleShape).clickable(enabled=vm.ready) {vm.show("projects")}.padding(6.dp))
+                Action(icons.MicNone,"Grabar audio",enabled=canSend){focus.clearFocus();record()}
+                if (vm.busy) {
+                    FilledIconButton(onClick={
+                        vm.send(when {
+                            vm.state.optBoolean("bash") -> "abort_bash"
+                            vm.state.str("retry").isNotBlank() -> "abort_retry"
+                            else -> "abort"
+                        })
+                    },enabled=vm.ready, colors=IconButtonDefaults.filledIconButtonColors(containerColor=Ink,contentColor=Bg)) {
+                        Icon(icons.Stop,"Interrumpir")
+                    }
+                }
+                if (!vm.busy || vm.draft.isNotBlank()) {
+                    FilledIconButton(onClick={focus.clearFocus(); vm.submit()},enabled=canSend && vm.draft.isNotBlank(),
+                        colors=IconButtonDefaults.filledIconButtonColors(disabledContainerColor=Raised,disabledContentColor=Muted)) {
+                        Icon(icons.ArrowUpward,"Enviar")
+                    }
+                }
+            }
+        }
+    }
+}

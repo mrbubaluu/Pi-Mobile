@@ -1,0 +1,283 @@
+import { Rpc } from './rpc.mjs';
+import { NativePi } from './terminal.mjs';
+import { once } from 'node:events';
+import { Timeline, asText, clip } from './timeline.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const select = (value, choices) => {
+  if (!choices.includes(value)) throw Error('Opción no válida');
+  return value;
+};
+function string(value, limit=50000) {
+  if (typeof value !== 'string' || value.length > limit || !value.trim()) throw Error('Texto no válido');
+  return value;
+}
+const modelInfo = m => m && ({id:m.id, provider:m.provider, name:m.name, reasoning:m.reasoning, input:m.input});
+
+export class Session {
+  clients = new Set();
+  questions = new Map();
+  widgets = new Map();
+  queued = [];
+  changed = Date.now();
+  state = {};
+  dirty = new Map();
+  constructor(config, project, id, registry) {
+    this.config = config;
+    this.project = project;
+    this.id = id;
+    this.registry = registry;
+    this.timeline = new Timeline(row => this.update(row));
+    this.ready = this.startRpc();
+  }
+  async startRpc() {
+    const {config,project,id,registry}=this;
+    try {
+      const settings = JSON.parse(readFileSync(join(config.agentDir, 'settings.json')));
+      this.state.autoRetry = settings.retry?.enabled ?? true;
+      this.state.hideThinking = settings.hideThinkingBlock === true;
+    } catch { this.state.autoRetry = true; }
+    const rpc = this.rpc = new Rpc(config.pi, config.projects[project], id, config.args);
+    this.rpc.on('event', event => this.handle(event));
+    this.rpc.on('closed', error => {
+      if (this.rpc!==rpc) return;
+      clearTimeout(this.timer);
+      if(registry.get(this.id)===this) registry.delete(this.id);
+      for (const ws of this.clients) {
+        ws.deliver({type:'error', error});
+        ws.close(1011);
+      }
+    });
+    await this.load();
+  }
+  async pauseRpc() {
+    this.flush();
+    const rpc=this.rpc;
+    this.rpc=null;
+    if (!rpc.closed) {
+      const end=once(rpc,'closed');
+      rpc.close();
+      await end;
+    }
+    this.widgets.clear();
+  }
+  async restore() {
+    this.changing=true;
+    this.terminal=null;
+    try {
+      this.ready=this.startRpc();
+      await this.ready;
+      this.changing=false;
+      this.broadcast(this.snapshot());
+    } catch {
+      this.changing=false;
+      for (const ws of this.clients) ws.close(1011);
+    }
+  }
+  async switchMode(ws,kind) {
+    if (this.active || this.rpc.pending.size) throw Error('Espera al final del turno de Pi');
+    this.changing=true;
+    await this.pauseRpc();
+    if (!kind || ws.readyState!==1 || ws.session!==this) return this.restore();
+    try {
+      this.terminal=new NativePi(this.config,this.project,this.id,ws,async (code,closed)=>{
+        await this.restore();
+        if(!closed && code) ws.deliver({type:'error',error:'La terminal se cerró con el código '+code});
+      },kind);
+      this.changing=false;
+      this.broadcast(this.status());
+    } catch (e) {
+      await this.restore();
+      throw e;
+    }
+  }
+  get active() {
+    return !!(this.terminal || this.state.streaming || this.state.compacting || this.state.bash || this.state.retry || this.questions.size || this.changing || this.sending);
+  }
+  summary() {
+    return {project:this.project, id:this.id, title:this.state.name || this.first || 'Nuevo chat',
+      modified:this.changed, active:this.active};
+  }
+  broadcast(data) {
+    for (const ws of this.clients) ws.deliver(data);
+  }
+  status() {
+    return {type:'state', state:{...this.state, ...this.summary(), native:!!this.terminal, queued:this.queued,
+      terminalKind:this.terminal?.kind,widgets:[...this.widgets.values()]}, questions:[...this.questions.values()]};
+  }
+  snapshot() {
+    return {...this.status(), type:'snapshot', ...this.timeline.page(), commands:this.commands};
+  }
+  async load() {
+    const [s, {messages}, {commands}] = await Promise.all([
+      this.rpc.call('get_state'), this.rpc.call('get_messages'), this.rpc.call('get_commands')
+    ]);
+    if (s.sessionId !== this.id) {
+      this.registry.delete(this.id);
+      this.id = s.sessionId;
+      this.registry.set(this.id, this);
+    }
+    this.state = {...this.state, name:s.sessionName, model:modelInfo(s.model), level:s.thinkingLevel,
+      streaming:s.isStreaming, compacting:s.isCompacting, auto:s.autoCompactionEnabled,
+      steering:s.steeringMode, follow:s.followUpMode};
+    this.commands = commands.map(({name,description,source})=>({name,description,source}));
+    this.first = '';
+    this.dirty.clear();
+    this.timeline = new Timeline(row => {
+      if (!this.first && row.role === 'user') this.first = row.text.slice(0,100);
+    });
+    for (const m of messages) this.timeline.message(m);
+    this.timeline.onRow = row => this.update(row);
+  }
+  update(row) {
+    this.changed = Date.now();
+    if (!this.first && row.role === 'user') this.first = row.text.slice(0,100);
+    this.dirty.set(row.id, row);
+    // Fold rapid token deltas into small batches, preserving tool and message order.
+    this.timer ??= setTimeout(()=>this.flush(), 55);
+  }
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (this.dirty.size) this.broadcast({type:'patch', rows:[...this.dirty.values()]});
+    this.dirty.clear();
+  }
+  handle(e) {
+    const s = this.state;
+    this.timeline.event(e);
+    switch (e.type) {
+      case 'agent_start': s.streaming = true; break;
+      case 'agent_end': s.streaming = false; s.retry = null; this.flush(); break;
+      case 'compaction_start': s.compacting = true; break;
+      case 'compaction_end':
+        s.compacting = false;
+        if (e.errorMessage) this.broadcast({type:'error',error:e.errorMessage});
+        break;
+      case 'auto_retry_start': s.retry = 'Reintento ' + e.attempt + '/' + e.maxAttempts; break;
+      case 'auto_retry_end': s.retry = null; break;
+      case 'queue_update':
+        this.queued = [...e.steering.map(x=>'Redirigir · '+x), ...e.followUp.map(x=>'Después · '+x)];
+        break;
+      case 'extension_error': this.broadcast({type:'error', error:e.error}); return;
+      case 'extension_ui_request': {
+        if (['select','confirm','input','editor'].includes(e.method)) {
+          this.questions.set(e.id, e);
+          if (e.timeout) setTimeout(()=>{
+            if (this.questions.delete(e.id)) this.broadcast(this.status());
+          }, e.timeout).unref();
+        } else if (e.method === 'setStatus' || e.method === 'setWidget') {
+          const key = e.statusKey || e.widgetKey;
+          const val = e.statusText || e.widgetLines?.join('\n');
+          if (val) this.widgets.set(key,clip(val)); else this.widgets.delete(key);
+        } else if (e.method === 'setTitle') s.extensionTitle = e.title;
+        else if (e.method === 'set_editor_text') this.broadcast({type:'draft',text:e.text});
+        else if (e.method === 'notify') this.broadcast({type:'notice',text:e.message});
+        break;
+      }
+      default: return;
+    }
+    this.broadcast(this.status());
+  }
+  async run(req, ws) {
+    const {type} = req;
+    if (this.terminal) return this.terminal.input(ws,req);
+    if (type==='terminal_open') return this.switchMode(ws,select(req.kind??'pi',['pi','shell']));
+    if (type==='reload_pi') return this.switchMode(ws,null);
+    const call = (fields={})=>this.rpc.call(type, fields);
+    const reply = data => { if (ws.session === this) ws.deliver({type,...data}); };
+    const mode = () => select(req.mode, ['all','one-at-a-time']);
+    const s = this.state;
+    if (this.changing && type !== 'extension_ui_response') throw Error('Espera al cambio de sesión');
+    switch (type) {
+      case 'older': reply(this.timeline.page(req.before)); return;
+      case 'prompt': {
+        const message = string(req.message);
+        const streamingBehavior = select(req.mode, ['steer','followUp']);
+        this.sending = true;
+        try {
+          await call({message, streamingBehavior});
+          reply({request:req.request});
+        } finally { this.sending = false; }
+        break;
+      }
+      case 'extension_ui_response': {
+        const q = this.questions.get(req.id);
+        if (!q) throw Error('La solicitud ha caducado');
+        const result = req.cancelled ? {cancelled:true} :
+          q.method === 'confirm' ? {confirmed:req.confirmed === true} :
+          {value:q.method === 'select' ? select(req.value,q.options) : String(req.value ?? '')};
+        this.rpc.write({type, id:req.id, ...result});
+        this.questions.delete(req.id);
+        break;
+      }
+      case 'abort': case 'abort_bash': case 'abort_retry':
+        await call();
+        if (type === 'abort') this.questions.clear();
+        break;
+      case 'get_available_models': reply({models:(await call()).models.map(modelInfo)}); return;
+      case 'set_model':
+        s.model = modelInfo(await call({provider:string(req.provider,200),modelId:string(req.modelId,512)}));
+        s.level = (await this.rpc.call('get_state')).thinkingLevel;
+        break;
+      case 'set_thinking_level':
+        await call({level:select(req.level,['off','minimal','low','medium','high','xhigh'])});
+        s.level = (await this.rpc.call('get_state')).thinkingLevel;
+        break;
+      case 'set_session_name': await call({name:string(req.name,100)}); s.name = req.name; break;
+      case 'set_steering_mode': await call({mode:mode()}); s.steering = req.mode; break;
+      case 'set_follow_up_mode': await call({mode:mode()}); s.follow = req.mode; break;
+      case 'set_auto_compaction': await call({enabled:!!req.enabled}); s.auto = !!req.enabled; break;
+      case 'set_auto_retry': await call({enabled:!!req.enabled}); s.autoRetry = !!req.enabled; break;
+      case 'get_session_stats': reply({stats:await call()}); return;
+      case 'get_tree': {
+        const {tree,leafId} = await call();
+        const pending = tree.map(node=>({node,depth:0})).reverse();
+        const entries = [];
+        while (pending.length) {
+          const {node,depth} = pending.pop();
+          const {entry,children,label} = node;
+          const m = entry.message;
+          const preview = m?.command || asText(m?.content ?? entry.summary) ||
+            m?.content?.find?.(c=>c.type === 'toolCall')?.name || entry.name || entry.type;
+          entries.push({id:entry.id,depth,role:m?.role || entry.type,
+            text:clip(label || preview,240),current:leafId === entry.id});
+          for (let i=children.length-1;i>=0;i--) {
+            pending.push({node:children[i],depth:depth+Number(children.length>1)});
+          }
+        }
+        reply({entries:entries.slice(-1000)});
+        return;
+      }
+      case 'get_fork_messages': reply(await call()); return;
+      case 'export_html': reply(await call()); return;
+      case 'bash': {
+        if (this.active) throw Error('Espera a que termine el turno actual');
+        const command = string(req.command);
+        s.bash = true;
+        this.broadcast(this.status());
+        try {
+          const result = await call({command,excludeFromContext:!!req.exclude});
+          this.timeline.message({role:'bashExecution',command,...result});
+        } finally { s.bash = false; this.broadcast(this.status()); }
+        break;
+      }
+      case 'compact': case 'clone': case 'fork': {
+        if (this.active) throw Error('Espera a que termine el turno actual');
+        this.changing = true;
+        let result;
+        try {
+          result = await call(type === 'fork' ? {entryId:string(req.entryId,100)} :
+            type === 'compact' && req.instructions ? {customInstructions:string(req.instructions)} : {});
+          if (result?.cancelled) throw Error('Operación cancelada');
+          await this.load();
+        } finally { this.changing = false; }
+        this.broadcast(this.snapshot());
+        if (type === 'fork') ws.deliver({type:'draft',text:result.text});
+        return;
+      }
+      default: throw Error('Acción no disponible');
+    }
+    this.broadcast(this.status());
+  }
+}

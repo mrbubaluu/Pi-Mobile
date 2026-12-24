@@ -1,0 +1,455 @@
+package dev.pimobile
+
+import android.app.Application
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import okhttp3.*
+import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
+import java.util.UUID
+import javax.net.ssl.SSLException
+
+fun JSONObject.str(key:String) = if (isNull(key)) "" else optString(key)
+fun JSONObject.objects(key:String) = optJSONArray(key).let { a ->
+    List(a?.length() ?: 0) { a!!.getJSONObject(it) }
+}
+fun JSONObject.strings(key:String) = optJSONArray(key).let { a ->
+    List(a?.length() ?: 0) { a!!.getString(it) }
+}
+
+class Chat(app: Application) : AndroidViewModel(app) {
+    private val vault = Vault(app)
+    private val client by lazy { pinnedClient() }
+    private var token = vault.read()
+    private var socket: WebSocket? = null
+    private var retry: Job? = null
+    private var delayMs = 1000L
+    private var pending = ""
+    private val drafts = mutableMapOf<String,String>()
+    var paired by mutableStateOf(token != null)
+    var connection by mutableStateOf("")
+    var ready by mutableStateOf(false)
+    var projects by mutableStateOf(emptyList<String>())
+    var sessions by mutableStateOf(emptyList<JSONObject>())
+    var state by mutableStateOf(JSONObject())
+    var rows = mutableStateListOf<JSONObject>()
+    var models by mutableStateOf(emptyList<JSONObject>())
+    var commands by mutableStateOf(emptyList<JSONObject>())
+    var questions by mutableStateOf(emptyList<JSONObject>())
+    var branches by mutableStateOf(emptyList<JSONObject>())
+    var tree by mutableStateOf(emptyList<JSONObject>())
+    var stats by mutableStateOf(JSONObject())
+    var more by mutableStateOf(false)
+    var loadingOlder by mutableStateOf(false)
+    var draft by mutableStateOf("")
+    var mode by mutableStateOf("steer")
+    var sheet by mutableStateOf("")
+    var path by mutableStateOf(listOf<String>())
+    var providers by mutableStateOf(emptyList<JSONObject>())
+    var preferences by mutableStateOf(emptyList<JSONObject>())
+    var nativeCommands by mutableStateOf(emptyList<JSONObject>())
+    var selected by mutableStateOf(JSONObject())
+    var oauth by mutableStateOf(JSONObject())
+    var manageError by mutableStateOf("")
+    var saving by mutableStateOf(false)
+    var changedSettings by mutableStateOf(false)
+    var starting by mutableStateOf(false)
+    var nativeDraft = ""
+    var terminalFrame by mutableStateOf<JSONObject?>(null)
+    var terminalConnection by mutableIntStateOf(0)
+    private var terminalFrames=false
+    var dialog by mutableStateOf("")
+    var notice by mutableStateOf("")
+    var sending by mutableStateOf(false)
+    var precise by mutableStateOf(vault.prefs.getBoolean("precise",false))
+    fun voiceQuality(high:Boolean) {
+        precise=high
+        vault.prefs.edit().putBoolean("precise",high).apply()
+    }
+    var recording by mutableStateOf(false)
+    var transcribing by mutableStateOf(false)
+    var seconds by mutableIntStateOf(0)
+    var levels = mutableStateListOf<Float>()
+    private var recorder: Recorder? = null
+    val current get() = state.str("id")
+    val project get() = state.str("project")
+    val busy get() = state.optBoolean("active")
+    val model get() = state.optJSONObject("model")?.str("name").orEmpty().ifBlank {
+        state.optJSONObject("model")?.str("id") ?: "Modelo de Pi"
+    }
+
+    init { if (paired) connect() }
+
+    fun connect(code:String = "") {
+        retry?.cancel()
+        socket?.cancel()
+        socket = null
+        ready = false
+        terminalFrame=null
+        connection = "Conectando…"
+        if (BuildConfig.CERT.isEmpty()) { connection = "Falta el certificado del servidor"; return }
+        val url = "wss://" + BuildConfig.HOST + "/v1"
+        socket = client.newWebSocket(Request.Builder().url(url).build(), object: WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val auth = JSONObject().put("type","auth")
+                if (code.isBlank()) auth.put("token", token) else auth.put("code",code)
+                webSocket.send(auth.toString())
+            }
+            override fun onMessage(webSocket: WebSocket, text:String) {
+                val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
+                viewModelScope.launch {
+                    if (webSocket === socket) receive(msg)
+                }
+            }
+            override fun onClosing(webSocket: WebSocket, code:Int, reason:String) {
+                webSocket.close(1000,null)
+                disconnected(webSocket,code)
+            }
+            override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?) {
+                disconnected(webSocket,if(t is SSLException) 4004 else 0)
+            }
+        })
+    }
+
+    private fun disconnected(ws:WebSocket,code:Int) {
+        viewModelScope.launch {
+            if (ws !== socket) return@launch
+            socket = null
+            ready = false
+            sending = false
+            starting = false
+            saving = false
+            if(dialog=="oauth") { dialog=""; oauth=JSONObject(); notice="Se interrumpió el acceso al proveedor" }
+            loadingOlder = false
+            transcribing = false
+            if (code == 4003) {
+                forget()
+                connection = "Código incorrecto, caducado o acceso revocado"
+            } else if (code == 4004) connection = "No se pudo verificar el certificado"
+            else if (!paired) connection = "Servidor inaccesible. Comprueba Tailscale."
+            else {
+                connection = "Sin conexión · Reintentando…"
+                retry = viewModelScope.launch {
+                    delay(delayMs)
+                    delayMs = (delayMs*2).coerceAtMost(30000)
+                    connect()
+                }
+            }
+        }
+    }
+
+    fun forget() {
+        retry?.cancel()
+        socket?.close(1000,null)
+        socket = null
+        vault.prefs.edit().clear().apply()
+        token = null
+        paired = false
+        ready = false
+        state = JSONObject()
+        terminalFrame=null
+        nativeDraft=""
+        rows.clear()
+        sessions = emptyList()
+        questions = emptyList()
+        providers = emptyList()
+        preferences = emptyList()
+        oauth = JSONObject()
+        selected = JSONObject()
+        path = emptyList()
+        models = emptyList()
+        drafts.clear()
+        draft = ""
+        sheet = ""
+        dialog = ""
+        connection = ""
+        stopRecording(false)
+    }
+
+    fun send(type:String, vararg fields:Pair<String,Any>) {
+        val msg = JSONObject().put("type",type).put("session",current)
+        fields.forEach { (k,v) -> msg.put(k,v) }
+        if (socket?.send(msg.toString()) != true) {
+            notice = "Sin conexión con el servidor"
+            sending = false
+        }
+    }
+    fun open(project:String, id:String="") {
+        if (recording || transcribing || sending) { notice = "Espera a que termine el envío"; return }
+        sheet = ""
+        dialog = ""
+        ready = false
+        connection = "Abriendo Pi…"
+        send("open","project" to project,"id" to id)
+    }
+    fun submit() {
+        if (!ready || sending || draft.isBlank()) return
+        val message = draft.trim()
+        if (message.startsWith("!")) { dialog = "shell"; return }
+        if (message.startsWith("/")) {
+            val cmd = message.substringBefore(" ")
+            val arg = message.substringAfter(" ", "").trim()
+            when (cmd) {
+                "/new" -> { draft = ""; open(project); return }
+                "/model" -> { draft = ""; show("models"); return }
+                "/resume" -> { draft = ""; show("chats"); return }
+                "/settings" -> { draft = ""; show("settings"); return }
+                "/session" -> { draft = ""; show("stats"); return }
+                "/compact" -> {
+                    if (arg.isBlank()) dialog = "compact" else send("compact","instructions" to arg)
+                    draft = ""
+                    return
+                }
+                "/fork" -> { draft = ""; show("fork"); return }
+                "/tree" -> { draft = ""; show("tree"); return }
+                "/clone" -> { draft = ""; send("clone"); return }
+                "/name" -> {
+                    if (arg.isBlank()) dialog = "name" else send("set_session_name","name" to arg)
+                    draft = ""
+                    return
+                }
+                "/export" -> { draft = ""; send("export_html"); return }
+                "/help" -> { draft = ""; show("commands"); return }
+                "/login","/logout" -> { draft = ""; show("providers");return }
+                "/reload" -> { draft=""; reloadPi();return }
+                "/scoped-models","/trust","/import","/share","/hotkeys","/changelog","/quit" -> {
+                    if (native(message)) draft=""
+                    return
+                }
+                "/copy" -> {
+                    val content=rows.lastOrNull { it.str("role")=="assistant" && it.str("text").isNotBlank() }?.str("text")
+                    if(content!=null) {
+                        getApplication<Application>().getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("Pi",content))
+                        notice="Respuesta copiada"
+                    } else notice="No hay respuesta para copiar"
+                    draft=""
+                    return
+                }
+            }
+        }
+        pending = UUID.randomUUID().toString()
+        sending = true
+        send("prompt","message" to message,"mode" to mode,"request" to pending)
+    }
+    fun show(page:String) {
+        path = if(sheet.isEmpty()) emptyList() else path+sheet
+        manageError=""
+        sheet = page
+        when (page) {
+            "chats" -> send("list")
+            "models" -> send("get_available_models")
+            "fork" -> send("get_fork_messages")
+            "tree" -> send("get_tree")
+            "stats" -> send("get_session_stats")
+            "providers","preferences","native" -> send("admin")
+        }
+    }
+    fun previous() {
+        sheet=path.lastOrNull().orEmpty()
+        path=path.dropLast(1)
+        manageError=""
+    }
+    fun edit(item:JSONObject,kind:String) {
+        selected=item
+        manageError=""
+        dialog=kind
+    }
+    fun manage(type:String,vararg fields:Pair<String,Any>) {
+        if(!ready || saving) return
+        manageError=""
+        saving=true
+        send(type,*fields)
+    }
+    fun native(initial:String="",shell:Boolean=false):Boolean {
+        if (!canSwitch()) return false
+        if(!terminalFrames) {
+            sheet=""
+            notice="Actualiza el servicio Pi Mobile del servidor para usar la terminal"
+            return false
+        }
+        nativeDraft=initial
+        notice=""
+        terminalFrame=null
+        sheet=""
+        starting=true
+        send("terminal_open","kind" to if(shell) "shell" else "pi")
+        return true
+    }
+    private fun canSwitch():Boolean {
+        if(!ready || busy || transcribing || recording || sending || starting) {
+            sheet=""
+            notice="Espera a que termine el turno o la grabación"
+            return false
+        }
+        return true
+    }
+    fun reloadPi() {
+        if(!canSwitch()) return
+        sheet=""
+        starting=true
+        send("reload_pi")
+    }
+    fun older() {
+        loadingOlder = true
+        send("older","before" to rows.first().str("id"))
+    }
+    private fun receive(msg:JSONObject) {
+        when (msg.str("type")) {
+            "welcome" -> {
+                terminalFrames=msg.optBoolean("terminalFrames")
+                if (msg.has("token")) {
+                    token = msg.str("token")
+                    if (runCatching { vault.save(token!!) }.isFailure) {
+                        forget()
+                        connection = "No se pudo guardar la clave en Android"
+                        return
+                    }
+                }
+                paired = true
+                projects = msg.strings("projects")
+                val last = vault.prefs.getString("project","")
+                val p = projects.firstOrNull { it == last } ?: projects.first()
+                open(p,if (p == last) vault.prefs.getString("session","").orEmpty() else "")
+            }
+            "missing" -> open(msg.str("project"))
+            "snapshot" -> {
+                if(starting || state.optBoolean("native")) {
+                    changedSettings=false
+                    models=emptyList()
+                }
+                starting=false
+                terminalFrame=null
+                terminalConnection++
+                val next = msg.getJSONObject("state")
+                if (current != next.str("id")) {
+                    drafts[current] = draft
+                    draft = drafts[next.str("id")].orEmpty()
+                    stats = JSONObject()
+                    branches = emptyList()
+                    tree = emptyList()
+                }
+                state = next
+                vault.prefs.edit().putString("project",project).putString("session",current).apply()
+                questions = msg.objects("questions")
+                commands = msg.objects("commands")
+                rows.clear()
+                rows.addAll(msg.objects("rows"))
+                more = msg.optBoolean("more")
+                ready = true
+                loadingOlder = false
+                connection = "En línea"
+                delayMs = 1000
+            }
+            "older" -> {
+                rows.addAll(0,msg.objects("rows"))
+                more = msg.optBoolean("more")
+                loadingOlder = false
+            }
+            "state" -> {
+                state = msg.getJSONObject("state")
+                if(state.optBoolean("native")) starting=false
+                questions = msg.objects("questions")
+            }
+            "terminal_frame" -> if(state.optBoolean("native")) terminalFrame=msg
+            "admin" -> {
+                providers=msg.objects("providers")
+                preferences=msg.objects("preferences")
+                nativeCommands=msg.objects("commands")
+                if (msg.str("action")!="admin") {
+                    saving=false
+                    dialog=""
+                    oauth=JSONObject()
+                    changedSettings=true
+                    manageError=""
+                }
+            }
+            "oauth" -> {
+                saving=false
+                val next=JSONObject(oauth.toString())
+                if(msg.has("url")) next.remove("options")
+                msg.keys().forEach { k -> next.put(k,msg.get(k)) }
+                oauth=next
+            }
+            "patch" -> for (row in msg.objects("rows")) {
+                val i = rows.indexOfLast { it.str("id") == row.str("id") }
+                if (i < 0) rows.add(row) else rows[i] = row
+            }
+            "prompt" -> if (msg.str("request") == pending) { sending = false; draft = "" }
+            "list" -> sessions = msg.objects("sessions")
+            "get_available_models" -> models = msg.objects("models")
+            "get_session_stats" -> stats = msg.getJSONObject("stats")
+            "get_fork_messages" -> branches = msg.objects("messages")
+            "get_tree" -> tree = msg.objects("entries")
+            "export_html" -> notice = "HTML guardado en " + msg.str("path")
+            "transcript" -> {
+                transcribing = false
+                draft = (draft + " " + msg.str("text")).trim()
+            }
+            "draft" -> draft = msg.str("text")
+            "notice" -> notice = msg.str("text")
+            "error" -> {
+                starting=false
+                if(msg.str("action") in listOf("admin","provider_key","provider_logout","provider_add","preference","oauth_begin","oauth_answer")) {
+                    saving=false
+                    manageError=msg.str("error")
+                    if(dialog=="oauth") { dialog="";oauth=JSONObject() }
+                    return
+                }
+                when (msg.str("action")) {
+                    "audio" -> transcribing = false
+                    "older" -> loadingOlder = false
+                    "prompt" -> sending = false
+                    "open" -> { ready = current.isNotBlank(); connection = if (ready) "En línea" else "Error al abrir Pi" }
+                }
+                notice = msg.str("error")
+            }
+        }
+    }
+
+    fun record() {
+        if (!ready || recorder != null || transcribing) return
+        val mic = Recorder()
+        recorder = mic
+        recording = true
+        seconds = 0
+        levels.clear()
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    mic.record { time, peak ->
+                        viewModelScope.launch {
+                            if (mic === recorder) {
+                                seconds = time
+                                if (levels.size >= 32) levels.removeAt(0)
+                                levels.add(peak)
+                            }
+                        }
+                    }
+                }
+            }
+            if (mic !== recorder) return@launch
+            recorder = null
+            recording = false
+            val data = result.getOrNull()
+            if (data == null) notice = "No se pudo usar el micrófono"
+            else if (data.size < 8000) notice = "Grabación demasiado corta"
+            else {
+                send("voice_mode","precise" to precise)
+                if (socket?.send(data.toByteString()) == true) transcribing = true
+                else notice = "No se ha podido transmitir el audio"
+            }
+        }
+    }
+    fun stopRecording(keep:Boolean) {
+        recorder?.stop()
+        if (!keep) { recorder = null; recording = false }
+    }
+    override fun onCleared() {
+        stopRecording(false)
+        socket?.cancel()
+        socket = null
+    }
+}
