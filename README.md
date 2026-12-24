@@ -407,9 +407,11 @@ scripts/build-apk.sh
 (cd out && sha256sum -c SHA256SUMS)
 ```
 
+Para compilar la release actual, verificar su firma y publicarla en Tailscale con un enlace nuevo de 24 horas, ejecuta `scripts/release-apk.sh`. La herramienta sustituye la descarga anterior solo después de compilar y verificar correctamente la APK.
+
 Si el servicio ya existe y falta la firma, `scripts/configure.sh` genera lo necesario sin reiniciar el puente. Para reconstruir una actualización desde otro entorno de compilación, configura `PI_MOBILE_HOME` con la carpeta que contenga `client.properties` y la misma firma personal. Mantén fuera de Git las claves privadas, la contraseña, los archivos de autenticación y las configuraciones de equipos reales. El perfil incorporado en la APK contiene únicamente dirección y certificado público.
 
-`scripts/share-apk.sh` crea un servicio temporal que ofrece únicamente la APK firmada por HTTP dentro de Tailscale durante 24 horas en el puerto TCP 8788. Muestra la URL al ejecutarlo. Para detenerlo o reemplazar una descarga anterior usa `systemctl --user stop pi-mobile-download.service`. El puente sigue funcionando en 8787.
+`scripts/release-apk.sh` compila y verifica la APK, reemplaza la descarga anterior y muestra un enlace de Tailscale comprobado por HTTP. `scripts/share-apk.sh` permite publicar manualmente una APK ya compilada. Ambos sirven únicamente la APK firmada por HTTP dentro de Tailscale durante 24 horas en el puerto TCP 8788. Para detener la descarga usa `systemctl --user stop pi-mobile-download.service`. El puente sigue funcionando en 8787.
 
 ## Desarrollo y pruebas
 
