@@ -5,11 +5,11 @@ import { EventEmitter } from 'node:events';
 export class Rpc extends EventEmitter {
   pending = new Map();
   seq = 0;
-  constructor(program, cwd, session, args = []) {
+  constructor(program, cwd, session, args = [], agentDir) {
     super();
     const child = this.child = spawn(program, [
       '--mode', 'rpc', '--offline', ...args, '--session-id', session
-    ], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    ], { cwd, env:agentDir?{...process.env,PI_CODING_AGENT_DIR:agentDir}:process.env, stdio: ['pipe', 'pipe', 'pipe'] });
     let buffer = '', stderr = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => {

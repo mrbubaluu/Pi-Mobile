@@ -1,7 +1,7 @@
 import { createServer } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID, createHash, X509Certificate } from 'node:crypto';
 import { homedir, networkInterfaces } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Access } from './auth.mjs';
@@ -16,12 +16,27 @@ if (process.argv[2] === 'pair') {
   console.log('Código de un solo uso · 10 min · 5 intentos\n' + access.issue());
   process.exit();
 }
+if (process.argv[2] === 'devices') {
+  const devices=access.list();
+  if(!devices.length) console.log('Sin móviles vinculados');
+  for(const d of devices) console.log(d.hash.slice(0,12),new Date(d.created).toISOString(),d.name || 'Android');
+  process.exit();
+}
 if (process.argv[2] === 'revoke') {
-  access.revoke();
+  const id=process.argv[3];
+  if(!id) {console.error('Indica el identificador de devices o --all');process.exit(1);}
+  access.revoke(id==='--all'?undefined:id);
   process.exit();
 }
 const file = name => readFileSync(join(home,name));
 const config = {...JSON.parse(file('config.json')), index:new Map()};
+if(process.argv[2]==='profile') {
+  const cert=new X509Certificate(file('cert.pem'));
+  if(!cert.checkIP(config.host)) throw Error('El certificado no coincide con la IP del servidor');
+  console.log('pimobile-v1|'+config.host+':'+config.port+'|'+cert.raw.toString('base64'));
+  process.exit();
+}
+if(process.env.PI_MOBILE_NO_VOICE==='1') config.python=undefined;
 if (config.host !== '127.0.0.1' && !networkInterfaces().tailscale0?.some(a=>a.address===config.host)) {
   throw Error('Se requiere una dirección local de tailscale0');
 }
@@ -42,7 +57,7 @@ async function listing() {
 }
 async function open(ws, {project,id}) {
   if (ws.opening) throw Error('Ya se está abriendo un chat');
-  if (ws.session?.terminal || ws.session?.changing) throw Error('Espera al cambio de sesión o cierra la terminal');
+  if (ws.session?.terminal?.owner===ws.device || ws.session?.changing) throw Error('Espera al cambio de sesión o cierra la terminal');
   if (!Object.hasOwn(config.projects,project)) throw Error('Proyecto no disponible');
   ws.opening = true;
   try {
@@ -65,7 +80,10 @@ async function open(ws, {project,id}) {
       sessions.set(id,session);
     }
     await session.ready;
-    session.terminal?.check(ws);
+    if(session.terminal && session.terminal.owner!==ws.device) {
+      ws.deliver({type:'error',action:'open',error:'Otro móvil está usando esta terminal',lockedProject:project});
+      return;
+    }
     if (ws.readyState !== WebSocket.OPEN) return;
     ws.session?.clients.delete(ws);
     ws.session = session;
@@ -99,10 +117,11 @@ wss.on('connection', ws => {
         ws.authenticated = true;
         ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
         clearTimeout(timer);
-        ws.deliver({type:'welcome', ...auth, projects:Object.keys(config.projects),terminalFrames:true});
+        ws.deliver({type:'welcome', ...auth, projects:Object.keys(config.projects),terminalFrames:true,voice:!!config.python});
         return;
       }
       if (binary) {
+        if(!config.python) throw Error('Dictado desactivado en este servidor');
         const target = ws.session;
         if (!target) throw Error('Abre una sesión');
         const text = await transcribe(config.python,raw,ws.precise);
@@ -129,7 +148,14 @@ setInterval(()=>{
     if (!session.clients.size && !session.active && Date.now()-session.changed>1800000) session.rpc.close();
   }
 }, 30000).unref();
-process.on('SIGUSR1', ()=>{ for (const ws of wss.clients) ws.close(4003); });
+process.on('SIGUSR1', ()=>{
+  const allowed=new Set(access.list().map(d=>d.hash));
+  for(const ws of wss.clients) if(ws.device && !allowed.has(ws.device)) {
+    ws.authenticated=false;
+    ws.close(4003);
+  }
+  for(const s of sessions.values()) if(s.terminal && !allowed.has(s.terminal.owner)) s.terminal.close();
+});
 process.on('SIGTERM', ()=>{
   stopVoice();
   for (const s of sessions.values()) {

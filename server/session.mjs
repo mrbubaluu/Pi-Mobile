@@ -1,5 +1,9 @@
 import { Rpc } from './rpc.mjs';
 import { NativePi } from './terminal.mjs';
+import { localUsage } from './usage.mjs';
+import { queryBalance } from './admin.mjs';
+import { inspectGit } from './git.mjs';
+import { inspectFiles } from './files.mjs';
 import { once } from 'node:events';
 import { Timeline, asText, clip } from './timeline.mjs';
 import { readFileSync } from 'node:fs';
@@ -38,7 +42,7 @@ export class Session {
       this.state.autoRetry = settings.retry?.enabled ?? true;
       this.state.hideThinking = settings.hideThinkingBlock === true;
     } catch { this.state.autoRetry = true; }
-    const rpc = this.rpc = new Rpc(config.pi, config.projects[project], id, config.args);
+    const rpc = this.rpc = new Rpc(config.pi, config.projects[project], id, config.args, config.agentDir);
     this.rpc.on('event', event => this.handle(event));
     this.rpc.on('closed', error => {
       if (this.rpc!==rpc) return;
@@ -100,7 +104,13 @@ export class Session {
       modified:this.changed, active:this.active};
   }
   broadcast(data) {
-    for (const ws of this.clients) ws.deliver(data);
+    for (const ws of this.clients) {
+      // Another paired phone can keep reading the chat, but the PTY and
+      // keyboard belong only to the device which requested this hand-off.
+      if (data.state?.native && this.terminal?.owner!==ws.device) {
+        ws.deliver({...data,state:{...data.state,native:false,terminalLocked:true}});
+      } else ws.deliver(data);
+    }
   }
   status() {
     return {type:'state', state:{...this.state, ...this.summary(), native:!!this.terminal, queued:this.queued,
@@ -110,15 +120,15 @@ export class Session {
     return {...this.status(), type:'snapshot', ...this.timeline.page(), commands:this.commands};
   }
   async load() {
-    const [s, {messages}, {commands}] = await Promise.all([
-      this.rpc.call('get_state'), this.rpc.call('get_messages'), this.rpc.call('get_commands')
+    const [s, {messages}, {commands}, {levels}] = await Promise.all([
+      this.rpc.call('get_state'), this.rpc.call('get_messages'), this.rpc.call('get_commands'),this.rpc.call('get_available_thinking_levels')
     ]);
     if (s.sessionId !== this.id) {
       this.registry.delete(this.id);
       this.id = s.sessionId;
       this.registry.set(this.id, this);
     }
-    this.state = {...this.state, name:s.sessionName, model:modelInfo(s.model), level:s.thinkingLevel,
+    this.state = {...this.state, name:s.sessionName, model:modelInfo(s.model), levels, level:s.thinkingLevel,
       streaming:s.isStreaming, compacting:s.isCompacting, auto:s.autoCompactionEnabled,
       steering:s.steeringMode, follow:s.followUpMode};
     this.commands = commands.map(({name,description,source})=>({name,description,source}));
@@ -148,7 +158,12 @@ export class Session {
     this.timeline.event(e);
     switch (e.type) {
       case 'agent_start': s.streaming = true; break;
-      case 'agent_end': s.streaming = false; s.retry = null; this.flush(); break;
+      case 'agent_end': this.flush(); return;
+      case 'agent_settled': s.streaming=false; s.retry=null; this.flush(); break;
+      case 'session_info_changed': s.name=e.name;break;
+      case 'thinking_level_changed': s.level=e.level;break;
+      case 'summarization_retry_scheduled': s.retry='Reintento de resumen '+e.attempt+'/'+e.maxAttempts;break;
+      case 'summarization_retry_finished': s.retry=null;break;
       case 'compaction_start': s.compacting = true; break;
       case 'compaction_end':
         s.compacting = false;
@@ -190,6 +205,20 @@ export class Session {
     const s = this.state;
     if (this.changing && type !== 'extension_ui_response') throw Error('Espera al cambio de sesión');
     switch (type) {
+      case 'workspace': {
+        if(ws.inspecting) throw Error('Hay otra consulta del proyecto en curso.');
+        ws.inspecting=true;
+        const path=this.config.projects[this.project];
+        const writable=()=>ws.readyState===1 && ws.authenticated && ws.session===this &&
+          ![...this.registry.values()].some(session=>session.project===this.project && session.active);
+        try {
+          const result=['list','read'].includes(req.op)
+            ? await inspectFiles(path,req) : await inspectGit(path,req,writable);
+          if(JSON.stringify(result).length>1800000) throw Error('La vista supera el tamaño máximo.');
+          reply({request:req.request,session:this.id,result});
+        } finally {ws.inspecting=false;}
+        return;
+      }
       case 'older': reply(this.timeline.page(req.before)); return;
       case 'prompt': {
         const message = string(req.message);
@@ -211,6 +240,11 @@ export class Session {
         this.questions.delete(req.id);
         break;
       }
+      case 'clear_queue': {
+        const {steering,followUp}=await call();
+        reply({messages:[...steering,...followUp]});
+        return;
+      }
       case 'abort': case 'abort_bash': case 'abort_retry':
         await call();
         if (type === 'abort') this.questions.clear();
@@ -218,10 +252,11 @@ export class Session {
       case 'get_available_models': reply({models:(await call()).models.map(modelInfo)}); return;
       case 'set_model':
         s.model = modelInfo(await call({provider:string(req.provider,200),modelId:string(req.modelId,512)}));
+        s.levels = (await this.rpc.call('get_available_thinking_levels')).levels;
         s.level = (await this.rpc.call('get_state')).thinkingLevel;
         break;
       case 'set_thinking_level':
-        await call({level:select(req.level,['off','minimal','low','medium','high','xhigh'])});
+        await call({level:select(req.level,s.levels)});
         s.level = (await this.rpc.call('get_state')).thinkingLevel;
         break;
       case 'set_session_name': await call({name:string(req.name,100)}); s.name = req.name; break;
@@ -230,6 +265,16 @@ export class Session {
       case 'set_auto_compaction': await call({enabled:!!req.enabled}); s.auto = !!req.enabled; break;
       case 'set_auto_retry': await call({enabled:!!req.enabled}); s.autoRetry = !!req.enabled; break;
       case 'get_session_stats': reply({stats:await call()}); return;
+      case 'provider_usage': {
+        const rpc=this.rpc;
+        const {model}=await rpc.call('get_state');
+        if(!model) throw Error('Selecciona un modelo en Pi');
+        const {entries}=await rpc.call('get_entries');
+        const account=await queryBalance(this.config,model);
+        if(this.rpc!==rpc || this.state.model?.provider!==model.provider) throw Error('Ha cambiado el proveedor. Actualiza la consulta.');
+        reply({provider:model.provider,model:model.id,account,local:localUsage(entries,model.provider),at:Date.now()});
+        return;
+      }
       case 'get_tree': {
         const {tree,leafId} = await call();
         const pending = tree.map(node=>({node,depth:0})).reverse();
@@ -256,10 +301,14 @@ export class Session {
         const command = string(req.command);
         s.bash = true;
         this.broadcast(this.status());
+        this.timeline.startBash(command);
         try {
           const result = await call({command,excludeFromContext:!!req.exclude});
           this.timeline.message({role:'bashExecution',command,...result});
-        } finally { s.bash = false; this.broadcast(this.status()); }
+        } catch (e) {
+          this.timeline.message({role:'bashExecution',command,output:e.message,exitCode:1});
+          throw e;
+        } finally { s.bash = false; this.flush(); this.broadcast(this.status()); }
         break;
       }
       case 'compact': case 'clone': case 'fork': {

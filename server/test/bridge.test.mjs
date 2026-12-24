@@ -132,6 +132,15 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   await ws.next('error');
   ws.sendMsg('open',{project:'lab'});
   const session=(await ws.next('snapshot')).state.id;
+  ws.sendMsg('workspace',{session,op:'read',path:'example.txt',request:'editor-1'});
+  const file=await ws.next('workspace');
+  assert.equal(file.request,'editor-1');
+  assert.equal(file.session,session);
+  assert.equal(file.result.text,'móvil');
+  ws.sendMsg('workspace',{session,op:'status'});
+  assert.deepEqual((await ws.next('workspace')).result.repos,[]);
+  ws.sendMsg('workspace',{session,op:'read',path:'../config.json'});
+  assert.equal((await ws.next('error')).action,'workspace');
   ws.sendMsg('prompt',{session,mode:'steer',message:'Read the sample\u2028file',request:'1'});
   await ws.next('prompt');
   await ws.next('patch',e=>e.rows.some(r=>r.role==='tool' && r.text==='móvil'));
@@ -151,6 +160,11 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   const snapshot = await ws.next('snapshot');
   assert.ok(snapshot.rows.some(x=>x.text==='Listo en Pi'));
   assert.ok(snapshot.rows.some(x=>x.text==='Continue'));
+  assert.deepEqual(snapshot.state.levels,['off']);
+  ws.sendMsg('provider_usage',{session});
+  const usage=await ws.next('provider_usage');
+  assert.equal(usage.provider,'fixture');
+  assert.ok(usage.local.responses>=2);
   ws.sendMsg('get_session_stats',{session});
   assert.equal((await ws.next('get_session_stats')).stats.toolCalls,1);
   ws.sendMsg('set_session_name',{session,name:'Demo'});
@@ -200,6 +214,10 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   assert.ok((await ws.next('get_available_models')).models.some(m=>m.id==='test-two'));
   ws.sendMsg('provider_logout',{provider:'lab-two'});
   assert.ok(!(await ws.next('admin')).providers.find(p=>p.id==='lab-two').stored);
+  ws.sendMsg('bash',{session,command:'echo terminado; sleep 0.3',exclude:true});
+  const partial=await ws.next('patch',e=>e.rows.some(r=>r.title==='Terminal' && r.running && r.text.includes('terminado')));
+  const bash=partial.rows.find(r=>r.title==='Terminal');
+  await ws.next('patch',e=>e.rows.some(r=>r.id===bash.id && !r.running && r.text.includes('terminado')));
   ws.sendMsg('terminal_open',{session,kind:'custom'});
   await ws.next('error');
   ws.sendMsg('terminal_open',{session});
@@ -207,6 +225,7 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws.sendMsg('terminal_attach',{session,cols:70,rows:30});
   await ws.next('terminal_data',s=>s.reset);
   await ws.next('terminal_data',e=>e.data.includes('fixture'));
+  await ws.next('terminal_data',e=>e.data.includes('Listo en Pi'));
   ws.sendMsg('terminal_write',{session,data:'/settings\r'});
   await ws.next('terminal_data',e=>e.data.includes('Auto-compact'));
   ws.close();
@@ -256,19 +275,20 @@ test('OAuth keeps callback URLs, selections and codes out of chat and clears sta
   const {oauthLogin}=await import('../admin.mjs');
   const output=[];
   const ws={deliver:event=>output.push(event)};
-  const auth={drainErrors:()=>[],login:async (provider,cb)=>{
+  const auth={login:async (provider,type,cb)=>{
     assert.equal(provider,'fixture');
-    const choice=cb.onSelect({message:'Método',options:[{label:'Local',id:'local'}]});
+    assert.equal(type,'oauth');
+    const choice=cb.prompt({type:'select',message:'Método',options:[{label:'Local',id:'local'}]});
     ws.oauth.answer('local');
     assert.equal(await choice,'local');
-    cb.onAuth({url:'https://example.invalid/login'});
-    const code=cb.onManualCodeInput();
+    cb.notify({type:'auth_url',url:'https://example.invalid/login'});
+    const code=cb.prompt({type:'manual_code',message:'Código'});
     ws.oauth.answer('private-code');
     assert.equal(await code,'private-code');
-    const prompt=cb.onPrompt({message:'Código'});
+    const prompt=cb.prompt({type:'secret',message:'Código'});
     ws.oauth.answer('credential');
     assert.equal(await prompt,'credential');
-    cb.onDeviceCode({verificationUri:'https://example.invalid/device',userCode:'device-code'});
+    cb.notify({type:'device_code',verificationUri:'https://example.invalid/device',userCode:'device-code'});
   }};
   await oauthLogin(ws,auth,'fixture');
   assert.equal(ws.oauth,null);
@@ -276,4 +296,57 @@ test('OAuth keeps callback URLs, selections and codes out of chat and clears sta
   assert.ok(!JSON.stringify(output).includes('private-code'));
   assert.ok(!JSON.stringify(output).includes('credential'));
   assert.equal(output.at(-1).code,'device-code');
+});
+
+test('Pi 1.11 deltas rebuild indexed blocks, final corrections and hidden system events',()=>{
+  const t=new Timeline(()=>{});
+  t.event({type:'message_end',message:{role:'system',content:'private'}});
+  const update=(type,contentIndex,delta,content)=>t.event({type:'message_update',assistantMessageEvent:{type,contentIndex,delta,content}});
+  update('text_delta',1,'Mu');
+  update('thinking_delta',0,'Razonamiento');
+  update('text_delta',1,'ndo');
+  update('text_end',1,null,'Mundo.');
+  assert.deepEqual(t.page().rows.map(r=>[r.text,r.thinking,r.running]),[['Mundo.','Razonamiento',true]]);
+  t.event({type:'message_end',message:{role:'assistant',content:[{type:'text',text:'Hola'}]}});
+  update('text_delta',0,'Segundo');
+  assert.deepEqual(t.page().rows.map(r=>r.text),['Hola','Segundo']);
+});
+
+test('Device revocation is selective and keeps the remaining token valid',t=>{
+  const access=new Access(temporary(t));
+  const a=access.authenticate({code:access.issue(),deviceName:'A'});
+  const b=access.authenticate({code:access.issue(),deviceName:'B'});
+  assert.equal(access.list().length,2);
+  assert.throws(()=>access.revoke('unknown'));
+  access.revoke(access.list()[0].hash.slice(0,12));
+  assert.equal(access.authenticate(a),undefined);
+  assert.deepEqual(access.authenticate(b),{});
+  assert.equal(access.list()[0].name,'B');
+});
+
+test('Provider usage separates key limits from balance and never forwards credentials or raw responses',async()=>{
+  const {accountUsage,localUsage}=await import('../usage.mjs');
+  const resolve=async()=>({apiKey:'private-fixture-key'});
+  let count=0;
+  const get=async(url,options)=>{
+    count++;
+    assert.equal(options.redirect,'error');
+    assert.equal(options.headers.Authorization,'Bearer private-fixture-key');
+    return {ok:true,json:async()=>({data:url.endsWith('/key')?
+      {limit:7,limit_remaining:3,usage_daily:0,label:'private'}:{total_credits:8,total_usage:2}})};
+  };
+  const usage=await accountUsage('openrouter','https://openrouter.ai/api/v1',resolve,get);
+  assert.equal(usage.balance,6);
+  assert.equal(usage.keyRemaining,3);
+  assert.equal(usage.daily,0);
+  assert.ok(!JSON.stringify(usage).includes('private'));
+  await accountUsage('openrouter','https://example.invalid',resolve,get);
+  await accountUsage('other','https://example.invalid',resolve,get);
+  assert.equal(count,2);
+  const codex=await accountUsage('openai-codex','https://chatgpt.com/backend-api',resolve,async()=>({ok:true,json:async()=>({
+    rate_limit:{primary_window:{used_percent:20,limit_window_seconds:18000,reset_at:1700000000}},credits:{balance:'0'}})}));
+  assert.equal(codex.windows[0].used,20);
+  assert.equal(codex.balance,0);
+  const entries=['a','b','a'].map(provider=>({type:'message',message:{provider,role:'assistant',usage:{input:10,output:2,cost:{total:1}}}}));
+  assert.deepEqual(localUsage(entries,'a'),{responses:2,tokens:24,cost:2});
 });

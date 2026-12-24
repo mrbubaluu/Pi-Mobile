@@ -29,7 +29,7 @@ if [[ ! -e private.key ]]; then
 fi
 openssl x509 -in cert.pem -checkip "$ip" -noout | grep -q 'does match'
 printf 'host=%s:%s\ncert=%s\n' "$ip" "$port" "$(openssl x509 -in cert.pem -outform DER | base64 -w0)" >client.properties
-if [[ ! -e signing.p12 ]]; then
+if [[ "${PI_SERVER_ONLY:-0}" != 1 && ! -e signing.p12 ]]; then
   openssl rand -hex 32 >signing-password
   keytool -genkeypair -keystore signing.p12 -storetype PKCS12 -alias mobile -keyalg RSA -keysize 3072 \
     -validity 12000 -dname 'CN=Pi Mobile Personal' -storepass:file signing-password

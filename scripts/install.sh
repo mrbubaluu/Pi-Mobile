@@ -1,20 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+umask 077
+no_voice=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --server-only) export PI_SERVER_ONLY=1; shift ;;
+    --no-voice) no_voice=1; shift ;;
+    --*) echo "Opción desconocida $1" >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+required=(pi node npm openssl tailscale systemctl git make g++ python3)
+if [[ "$no_voice" == 0 ]]; then required+=(curl); fi
+if [[ "${PI_SERVER_ONLY:-0}" != 1 ]]; then required+=(keytool); fi
+for program in "${required[@]}"; do
+  command -v "$program" >/dev/null || { echo "Falta $program en PATH. Consulta los requisitos del README." >&2; exit 1; }
+done
+node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major<22 || (major===22 && minor<19) ? 1 : 0)' ||
+  { echo "Se necesita Node.js 22.19 o posterior." >&2; exit 1; }
 root="$HOME/.local/share/pi-mobile"
 mkdir -p "$root/server"
-cp server/{*.mjs,*.py,package*.json} "$root/server/"
+cp server/{*.mjs,*.py,package*.json} scripts/launcher.sh "$root/server/"
 dir="$HOME/.config/pi-mobile"
 scripts/configure.sh "$@"
-if [[ -f /usr/include/node/node.h ]]; then export npm_config_nodedir=/usr; fi
-npm ci --omit=dev --prefix "$root/server"
-if [[ ! -e "$dir/voice/bin/python" ]]; then
-  python3 -m venv "$dir/voice"
+if [[ "$(realpath "$(command -v node)")" == /usr/bin/node && -f /usr/include/node/node.h ]]; then
+  export npm_config_nodedir=/usr
 fi
-"$dir/voice/bin/pip" install 'faster-whisper==1.2.1' 'onnx-asr==0.13.0'
-scripts/parakeet.sh
-scripts/turbo.sh
-"$dir/voice/bin/python" -c 'from faster_whisper import WhisperModel; WhisperModel("small",device="cpu",compute_type="int8")'
+npm ci --omit=dev --prefix "$root/server"
+if [[ "$no_voice" == 0 ]]; then
+  if [[ ! -e "$dir/voice/bin/python" ]]; then
+    python3 -m venv "$dir/voice"
+  fi
+  "$dir/voice/bin/pip" install 'faster-whisper==1.2.1' 'onnx-asr==0.13.0'
+  scripts/parakeet.sh
+  scripts/turbo.sh
+  "$dir/voice/bin/python" -c 'from faster_whisper import WhisperModel; WhisperModel("small",device="cpu",compute_type="int8")'
+fi
+node_dir="$(dirname "$(command -v node)")"
+pi_dir="$(dirname "$(command -v pi)")"
 mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/bin"
 cat > "$HOME/.config/systemd/user/pi-mobile.service" <<EOF
 [Unit]
@@ -24,7 +48,8 @@ StartLimitIntervalSec=0
 [Service]
 WorkingDirectory=$root/server
 ExecStart=$(command -v node) main.mjs
-Environment="PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PATH=$node_dir:$pi_dir:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PI_MOBILE_NO_VOICE=$no_voice"
 Restart=on-failure
 RestartSec=10
 UMask=0077
@@ -36,13 +61,11 @@ cat > "$HOME/.local/bin/pi-mobile" <<EOF
 #!/bin/bash
 set -eu
 cd "$root/server"
-case "\$1" in
-  pair) exec "$(command -v node)" main.mjs pair ;;
-  revoke) "$(command -v node)" main.mjs revoke; systemctl --user kill --kill-whom=main -s USR1 pi-mobile.service ;;
-  *) echo 'pi-mobile pair | revoke' ;;
-esac
+export PATH="$node_dir:$pi_dir:\$PATH"
+exec bash ./launcher.sh "\$@"
 EOF
 chmod 700 "$HOME/.local/bin/pi-mobile"
 systemctl --user daemon-reload
 systemctl --user enable pi-mobile.service
 systemctl --user restart pi-mobile.service
+echo "Servicio instalado. Para importar este servidor en Android ejecuta ~/.local/bin/pi-mobile profile"

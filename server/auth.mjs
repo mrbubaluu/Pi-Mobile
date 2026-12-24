@@ -22,7 +22,7 @@ export class Access {
   list() {
     return existsSync(this.devices) ? JSON.parse(readFileSync(this.devices)) : [];
   }
-  authenticate({ code, token }) {
+  authenticate({ code, token, deviceName }) {
     if (typeof token === 'string' && this.list().some(d => matches(d.hash, token))) return {};
     if (!existsSync(this.pairing) || !/^\d{8}$/.test(code) || typeof code !== 'string') return;
     const pair = JSON.parse(readFileSync(this.pairing));
@@ -34,10 +34,18 @@ export class Access {
     }
     rmSync(this.pairing);
     const secret = randomBytes(32).toString('base64url');
-    this.save(this.devices, [...this.list(), { hash: digest(secret), created: Date.now() }]);
+    const name=typeof deviceName==='string' ? deviceName.replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,60) : '';
+    this.save(this.devices, [...this.list(), { hash: digest(secret), created: Date.now(),name }]);
     return { token: secret };
   }
-  revoke() {
+  revoke(id) {
+    if(id) {
+      const all=this.list();
+      const keep=all.filter(d=>d.hash.slice(0,12)!==id);
+      if(keep.length!==all.length-1) throw Error('Identificador de dispositivo no válido');
+      this.save(this.devices,keep);
+      return;
+    }
     for (const file of [this.pairing, this.devices]) rmSync(file, {force:true});
   }
 }

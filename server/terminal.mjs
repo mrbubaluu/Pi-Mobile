@@ -147,6 +147,13 @@ export class NativePi {
     if(ws!==this.client) throw Error('Vuelve a abrir la terminal');
     if(req.type==='terminal_size') return this.resize(req);
     if(req.type==='terminal_scroll' && this.frames && Number.isInteger(req.delta)) {
+      // Fullscreen Pi consumes wheel events in the alternate buffer (no scrollback).
+      if(this.kind==='pi' && this.screen.buffer.active.type==='alternate' && this.screen.modes.mouseTrackingMode!=='none') {
+        const wheel=req.delta>0?64:65;
+        const row=Math.max(1,Math.floor(this.screen.rows/3));
+        this.proc.write(('\x1b[<'+wheel+';3;'+row+'M').repeat(Math.min(12,Math.ceil(Math.abs(req.delta)/3))));
+        return;
+      }
       this.offset=Math.max(0,Math.min(this.offset+req.delta,this.screen.buffer.active.baseY));
       return this.schedule();
     }
