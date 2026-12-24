@@ -1,6 +1,6 @@
 # Pi Mobile
 
-**0.5.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
+**0.6.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
 
 Controla Pi en tus servidores desde un chat de Android. Puedes dictar en español, seguir herramientas mientras se ejecutan, revisar el código y los cambios de Git, consultar el consumo del proveedor o abrir una terminal real. Una misma APK admite varios servidores de Tailscale y cada servidor puede autorizar varios móviles por separado.
 
@@ -15,7 +15,7 @@ Controla Pi en tus servidores desde un chat de Android. Puedes dictar en españo
 
 ## Primer uso
 
-1. Activa Tailscale en el móvil y en el servidor. Instala `out/Pi-Mobile.apk` desde una fuente de confianza. Si vienes de 0.3.0 o 0.4.0, instala la actualización encima de la versión anterior para conservar la vinculación. La firma de la APK debe ser la misma.
+1. Activa Tailscale en el móvil y en el servidor. Instala `out/Pi-Mobile.apk` desde una fuente de confianza. Si vienes de una versión anterior, instala la actualización encima de la versión anterior para conservar la vinculación. La firma de la APK debe ser la misma.
 2. Si el servidor ya está en el selector, selecciónalo. Para uno nuevo sigue [la instalación](#instalar-en-otro-servidor). Elige **Cambiar o añadir servidor** en la pantalla de vinculación o **Opciones de Pi → Servidores** desde el chat.
 3. En el servidor ejecuta `~/.local/bin/pi-mobile pair`. Escribe el código de ocho dígitos en Android y pulsa **Vincular dispositivo**. Si ya tenías una sesión válida, entrarás directamente.
 4. Escoge un proyecto desde **Conversaciones → Cambiar proyecto** o crea uno con **Nuevo proyecto**. Prueba «Dime en qué carpeta estás y qué archivos hay. No cambies nada». Toca cada herramienta para ver argumentos y resultados.
@@ -191,9 +191,24 @@ En **+ → Explorador de archivos**, `/ide` o `/files`, pulsa las flechas para e
 - **Ver cambios de Git** abre el diff si lo hay. **Revisar con Pi** añade la ruta a un borrador de chat que puedes editar antes de enviar.
 - La vista previa muestra los primeros 256 KiB de texto UTF-8. Recorta líneas muy largas en pantalla. Los binarios muestran sus datos básicos. Se omiten enlaces simbólicos, `.git` y varias rutas típicas de credenciales. La búsqueda y las listas tienen límites para proteger la memoria del móvil.
 
+## Copiar texto y código
+
+<p>
+  <img src="docs/capturas/snippets.png" width="30%" alt="Bloques de código y texto con copia individual y contador de sesión">
+  <img src="docs/capturas/subscription.png" width="30%" alt="Ejemplo de cuotas de cinco horas y semanal">
+</p>
+
+- **Respuestas de Pi.** Al terminar la respuesta, los bloques de código, texto delimitado y citas tienen su propio botón **Copiar**. Se copia el contenido del bloque, sin los delimitadores Markdown ni la explicación. El icono en la cabecera de la respuesta copia el mensaje completo. El texto normal se puede seleccionar con una pulsación larga.
+- **Fragmentos.** Toca el icono de selección de un bloque o la acción **Seleccionar texto** en el visor de archivos y diffs. Arrastra los extremos sobre el fragmento y toca **Copiar selección**. La opción **Copiar todo** sigue disponible.
+- **Bash y Pi interactivo.** Mantén pulsada una palabra para seleccionarla o pulsa el icono de copia de la cabecera. La vista congela el contenido visible para que puedas ajustar la selección aunque sigan llegando datos. La copia une las líneas que continuaban por falta de ancho y conserva los saltos reales. Evita copiar credenciales al portapapeles.
+
 ## Uso y créditos
 
-En **Opciones de Pi → Uso y créditos** o con `/usage`, consulta el proveedor del modelo activo. **Actualizar** realiza una nueva consulta. Los resultados incluyen la hora de consulta. La app muestra por separado los datos de cuenta y el coste estimado de la sesión.
+En el chat, debajo del proyecto, el anillo indica qué porcentaje de la ventana de contexto del modelo se está utilizando. Toca el indicador para abrir el desglose de tokens y coste. Los datos se actualizan desde `get_session_stats` de Pi al abrir el chat, al recibir mensajes, al cambiar de modelo y tras compactar el contexto. Si Pi aún no puede calcular el porcentaje, se muestra una raya hasta la siguiente medición.
+
+**API** y **Sub** indican el tipo de acceso que se ha podido identificar para el modelo activo. Si no se conoce, se muestra **Pi**. La cifra con `≈` es el coste estimado de la sesión completa en céntimos de dólar, con los distintos modelos y el historial compactado que Pi haya contabilizado. Por ejemplo, 0,0725 USD aparecen como 7,25 ¢. En una suscripción, la estimación puede diferir del importe cobrado y del consumo de la cuota.
+
+En **Opciones de Pi → Uso y créditos** o con `/usage`, consulta el proveedor del modelo activo. **Actualizar** realiza una nueva consulta. Cuando el proveedor facilita límites por periodo, cada barra indica el porcentaje que queda disponible y la fecha local de renovación. Por ejemplo, ChatGPT puede devolver una ventana de cinco horas y otra semanal. Los resultados incluyen la hora de consulta. La app muestra por separado los datos de cuenta y el coste estimado de la sesión.
 
 | Proveedor | Datos que se muestran cuando la cuenta los facilita |
 | --- | --- |
@@ -231,13 +246,22 @@ En **Opciones de Pi → Proveedores** aparecen los proveedores del registro real
 
 Pulsa el icono de terminal junto a los ajustes o entra desde **+ → Modo nativo** o **Opciones de Pi → Modo nativo** cuando haya terminado el turno. Pulsa **Abrir Pi en esta sesión** o selecciona uno de los 24 comandos del Pi 1.11.0 instalado. Si seleccionas un comando, se prepara en el campo inferior. Compruébalo y pulsa Intro para enviarlo. La lista se lee del Pi instalado. Incluye la navegación interactiva de `/tree`, `/scoped-models`, `/trust`, `/hotkeys`, `/reload`, `/import` y las funciones de las extensiones. `/share` puede publicar la sesión fuera de tu servidor.
 
-**Abrir terminal Bash** inicia `/bin/bash -i` sin Pi en la carpeta del proyecto. Puedes ejecutar varios comandos, cambiar de directorio o usar programas interactivos. La salida de esta terminal queda fuera del chat. Tu usuario del servidor ejecuta cada orden directamente con los permisos del servicio. Comprueba los comandos antes de pulsar Intro. El servicio tiene `NoNewPrivileges=true` y la shell puede tener un entorno distinto al de tu sesión SSH.
+**Abrir terminal Bash** inicia `/bin/bash -i` en la carpeta del proyecto. Puedes ejecutar varios comandos, cambiar de directorio o usar programas interactivos. La salida se mantiene fuera del chat. Tu usuario del servidor ejecuta cada orden. Comprueba los comandos antes de pulsar Intro.
+
+### Usar sudo
+
+El instalador configura `PI_MOBILE_USER_SHELL=1` en la unidad de usuario. Para la terminal Bash, el puente solicita a [systemd-run](https://manpages.debian.org/trixie/systemd/systemd-run.1.en.html) una unidad temporal con pseudoterminal y el usuario habitual del servidor. Se necesita un gestor systemd de usuario en funcionamiento y el ejecutable `/usr/bin/systemd-run`. Al cerrar Bash se libera la unidad. El puente, el agente Pi y las órdenes del chat siguen bajo `NoNewPrivileges=true`.
+
+En **Modo nativo → Abrir terminal Bash**, puedes probar `sudo -v` si la cuenta está autorizada en el servidor. Usa **Teclado directo** para escribir la contraseña cuando la pida la terminal y pulsa Intro. Es habitual que no se dibujen los caracteres. No escribas la contraseña en el chat ni en **Preparar línea**. Para invalidar la autorización de sudo al terminar, usa `sudo -k`.
+
+La actualización mantiene la política de sudo del equipo. Las cuentas sin autorización continúan sin ella. Un dispositivo vinculado tiene acceso a una terminal como tu usuario. Si lo pierdes, revoca su acceso en cada servidor. Para restaurar el modo restringido de Bash, configura `PI_MOBILE_USER_SHELL=0` en la unidad, ejecuta `systemctl --user daemon-reload` y reinicia el puente cuando no queden trabajos abiertos.
+
 
 La app conecta ambas terminales por el mismo WebSocket con TLS sobre Tailscale. El servidor crea una pseudoterminal con node-pty. xterm procesa los códigos ANSI y envía la pantalla visible, el cursor y los colores. Una vista Android dibuja el resultado sin depender de un WebView. Al abrir el teclado o cambiar el tamaño de letra se ajustan las filas y columnas. Si la pantalla inicial no llega, pulsa **Reconectar**.
 
 - Toca la pantalla o **Teclado directo** para enviar cada pulsación. Desliza la fila de teclas para ver Esc, flechas, Tab y combinaciones con Ctrl.
 - Pulsa el icono de edición de abajo a la izquierda para preparar una línea antes de enviarla. Los comandos elegidos desde la lista de Pi ya aparecen en este campo. Evita introducir secretos en la línea visible. Para claves de API utiliza el formulario de proveedores.
-- Desliza el contenido verticalmente para consultar hasta 300 líneas anteriores. La flecha inferior vuelve al final. El botón de copiar toma la pantalla visible y los botones − y + ajustan el texto.
+- Desliza el contenido verticalmente para consultar hasta 300 líneas anteriores. La flecha inferior vuelve al final. El botón de copiar abre la selección de la pantalla visible y los botones − y + ajustan el texto.
 - Usa `exit` en Bash, `/quit` en Pi o la flecha de volver para cerrar y reabrir el chat de origen. La flecha pide confirmación porque cerrar la terminal puede interrumpir procesos. Si desde Pi has abierto otro chat, selecciónalo después en el historial.
 
 Cada sesión admite una terminal a la vez, reservada al dispositivo que la abrió. El proceso RPC de esa sesión se detiene antes de iniciar la terminal. La reconexión del mismo dispositivo recupera la pantalla hasta 30 minutos después de perder la conexión. El modo de texto no implementa protocolos de imágenes ni sincronización automática del portapapeles. Algunos atajos dependen del teclado de Android.
@@ -294,7 +318,7 @@ systemctl --user disable --now pi-mobile.service
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
 
-Pi Mobile 0.5.0 añade la selección y creación de directorios en el servidor. Actualiza el puente en cada equipo para activar esa función.
+Pi Mobile 0.6.0 incorpora selección de texto, copia por bloque, métricas de sesión y Bash en una unidad de usuario. La versión 0.5.0 incorporó la creación de proyectos. Actualiza el puente y su unidad de systemd en cada equipo con el instalador para activar todas las funciones.
 
 Desde la versión 0.4.0, Pi Mobile adapta el registro de modelos, OAuth, las respuestas de herramientas y la cola a Pi 1.11.0. El chat espera el evento `agent_settled` para dar un turno por terminado. Los niveles de razonamiento proceden del modelo activo. Los comandos nativos se obtienen del Pi instalado. Las integraciones están descritas en la documentación de [RPC](https://docs.earendil.com/pi/latest/rpc), [eventos JSON](https://docs.earendil.com/pi/latest/json) y [ajustes](https://docs.earendil.com/pi/latest/settings). Si cambias de versión, repite las pruebas. Algunos módulos internos del paquete npm pueden cambiar.
 

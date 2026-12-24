@@ -90,6 +90,8 @@ fun ColumnScope.SourceViewer(b:ProjectBrowser,writeAllowed:Boolean,stage:()->Uni
         else->result.optLong("size").toString()+" bytes  ·  "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(result.optLong("modified")))
     }
     val clipboard=LocalClipboardManager.current
+    var selecting by remember(body) { mutableStateOf(false) }
+    if(selecting) CopySelection(CopySource(body)){selecting=false}
     val state=rememberLazyListState()
     val scope=rememberCoroutineScope()
     var wrap by remember { mutableStateOf(true) }
@@ -120,6 +122,7 @@ fun ColumnScope.SourceViewer(b:ProjectBrowser,writeAllowed:Boolean,stage:()->Uni
         if(b.gitPath.isNotEmpty()) Action(icons.Description,"Abrir archivo",Mint){b.read(b.inRepo+b.gitPath)}
         Action(icons.AutoAwesome,"Revisar con Pi"){b.review()}
         Action(icons.WrapText,"Ajustar líneas",if(wrap) Mint else Muted){wrap=!wrap}
+        Action(icons.SelectAll,"Seleccionar texto",enabled=body.isNotEmpty()){selecting=true}
         Action(icons.ContentCopy,"Copiar",enabled=body.isNotEmpty()){
             clipboard.setText(AnnotatedString(body));b.hint="Contenido copiado"
         }

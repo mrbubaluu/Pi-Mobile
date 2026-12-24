@@ -14,10 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -63,7 +61,7 @@ fun NativeScreen(vm:Chat) {
     val hasOutput=received || frame?.let(::terminalText)?.isNotBlank()==true
     LaunchedEffect(hasOutput) { if(hasOutput) received=true }
     val enabled=vm.ready && !vm.starting && frame!=null && (hasOutput || timeout)
-    val clipboard=LocalClipboardManager.current
+    var selection by remember { mutableStateOf<CopySource?>(null) }
     val keyboard=LocalSoftwareKeyboardController.current
     val write:(String)->Unit = {data->
         if(enabled && vm.ready && !vm.starting) {
@@ -102,8 +100,9 @@ fun NativeScreen(vm:Chat) {
         if(!compact || !enabled) Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically) {
             Row(Modifier.width(96.dp).bubble()) {
                 Action(icons.ChevronLeft,"Volver al chat"){confirm=true}
-                Action(icons.ContentCopy,"Copiar pantalla",enabled=frame!=null) {
-                    clipboard.setText(AnnotatedString(terminalText(frame!!)))
+                Action(icons.ContentCopy,"Seleccionar y copiar",enabled=frame!=null) {
+                    keyboard?.hide()
+                    selection=terminalSource(frame!!)
                 }
             }
             Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -126,6 +125,7 @@ fun NativeScreen(vm:Chat) {
                     measured={dimensions=it}
                     scroll={if(vm.ready && !vm.starting) vm.send("terminal_scroll","delta" to it)}
                     focusInput={direct=true}
+                    selectText={keyboard?.hide();selection=it}
                 }
             }, update={view->
                 view.write=write
@@ -187,6 +187,7 @@ fun NativeScreen(vm:Chat) {
             FilledIconButton(onClick=enter,enabled=enabled){Icon(icons.KeyboardReturn,"Intro")}
         }
     }
+    selection?.let {CopySelection(it){selection=null}}
     if(confirm) AlertDialog(
         onDismissRequest={confirm=false},title={Text("¿Volver al chat?")},containerColor=Surface,
         text={Text(if(shell) "Se cerrará Bash. Los comandos que sigan ejecutándose podrían interrumpirse."

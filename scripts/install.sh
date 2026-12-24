@@ -11,7 +11,7 @@ while [[ $# -gt 0 ]]; do
     *) break ;;
   esac
 done
-required=(pi node npm openssl tailscale systemctl git make g++ python3)
+required=(pi node npm openssl tailscale systemctl systemd-run git make g++ python3)
 if [[ "$no_voice" == 0 ]]; then required+=(curl); fi
 if [[ "${PI_SERVER_ONLY:-0}" != 1 ]]; then required+=(keytool); fi
 for program in "${required[@]}"; do
@@ -50,6 +50,7 @@ WorkingDirectory=$root/server
 ExecStart=$(command -v node) main.mjs
 Environment="PATH=$node_dir:$pi_dir:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 Environment="PI_MOBILE_NO_VOICE=$no_voice"
+Environment="PI_MOBILE_USER_SHELL=1"
 Restart=on-failure
 RestartSec=10
 UMask=0077

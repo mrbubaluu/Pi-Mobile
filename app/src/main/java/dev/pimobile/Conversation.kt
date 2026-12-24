@@ -243,8 +243,11 @@ fun Composer(vm:Chat, record:()->Unit) {
                 Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
                     Action(icons.Add,"Acciones",enabled=vm.ready) {vm.show("commands")}
                 }
-                Text(vm.server.name+" · "+vm.project, color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
-                    modifier=Modifier.weight(1f).clip(CircleShape).clickable(enabled=vm.ready) {vm.show("projects")}.padding(6.dp))
+                Column(Modifier.weight(1f).padding(horizontal=6.dp)) {
+                    Text(vm.server.name+" · "+vm.project, color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+                        modifier=Modifier.fillMaxWidth().clip(CircleShape).clickable(enabled=vm.ready) {vm.show("projects")}.padding(vertical=2.dp))
+                    if(vm.stats.has("tokens")) SessionMeter(vm)
+                }
                 if(vm.voiceAvailable) Action(icons.MicNone,"Grabar audio",enabled=canSend){focus.clearFocus();record()}
                 if (vm.busy && !vm.state.optBoolean("terminalLocked")) {
                     FilledIconButton(onClick={

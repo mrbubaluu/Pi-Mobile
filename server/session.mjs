@@ -1,7 +1,7 @@
 import { Rpc } from './rpc.mjs';
 import { NativePi } from './terminal.mjs';
 import { localUsage } from './usage.mjs';
-import { queryBalance } from './admin.mjs';
+import { queryBalance, billingMode } from './admin.mjs';
 import { inspectGit } from './git.mjs';
 import { inspectFiles } from './files.mjs';
 import { once } from 'node:events';
@@ -18,6 +18,9 @@ function string(value, limit=50000) {
   return value;
 }
 const modelInfo = m => m && ({id:m.id, provider:m.provider, name:m.name, reasoning:m.reasoning, input:m.input});
+function publicStats({userMessages,assistantMessages,toolCalls,tokens,cost,contextUsage}) {
+  return {userMessages,assistantMessages,toolCalls,tokens,cost,contextUsage};
+}
 
 export class Session {
   clients = new Set();
@@ -47,6 +50,7 @@ export class Session {
     this.rpc.on('closed', error => {
       if (this.rpc!==rpc) return;
       clearTimeout(this.timer);
+      clearTimeout(this.statsTimer);
       if(registry.get(this.id)===this) registry.delete(this.id);
       for (const ws of this.clients) {
         ws.deliver({type:'error', error});
@@ -57,6 +61,8 @@ export class Session {
   }
   async pauseRpc() {
     this.flush();
+    clearTimeout(this.statsTimer);
+    this.statsTimer=null;
     const rpc=this.rpc;
     this.rpc=null;
     if (!rpc.closed) {
@@ -120,15 +126,17 @@ export class Session {
     return {...this.status(), type:'snapshot', ...this.timeline.page(), commands:this.commands};
   }
   async load() {
-    const [s, {messages}, {commands}, {levels}] = await Promise.all([
-      this.rpc.call('get_state'), this.rpc.call('get_messages'), this.rpc.call('get_commands'),this.rpc.call('get_available_thinking_levels')
+    const [s, {messages}, {commands}, {levels},stats] = await Promise.all([
+      this.rpc.call('get_state'), this.rpc.call('get_messages'), this.rpc.call('get_commands'),this.rpc.call('get_available_thinking_levels'),
+      this.rpc.call('get_session_stats').then(publicStats).catch(()=>undefined)
     ]);
     if (s.sessionId !== this.id) {
       this.registry.delete(this.id);
       this.id = s.sessionId;
       this.registry.set(this.id, this);
     }
-    this.state = {...this.state, name:s.sessionName, model:modelInfo(s.model), levels, level:s.thinkingLevel,
+    const billing=await billingMode(this.config,s.model?.provider);
+    this.state = {...this.state, name:s.sessionName, model:modelInfo(s.model), levels, level:s.thinkingLevel,stats,billing,
       streaming:s.isStreaming, compacting:s.isCompacting, auto:s.autoCompactionEnabled,
       steering:s.steeringMode, follow:s.followUpMode};
     this.commands = commands.map(({name,description,source})=>({name,description,source}));
@@ -153,13 +161,29 @@ export class Session {
     if (this.dirty.size) this.broadcast({type:'patch', rows:[...this.dirty.values()]});
     this.dirty.clear();
   }
+  scheduleStats() {
+    if(!this.rpc || this.statsTimer) return;
+    const rpc=this.rpc;
+    const state=this.state;
+    this.statsTimer=setTimeout(async()=>{
+      this.statsTimer=null;
+      if(this.rpc!==rpc || this.state!==state || rpc.closed) return;
+      try {
+        const stats=await rpc.call('get_session_stats');
+        if(this.rpc!==rpc || this.state!==state || stats.sessionId!==this.id) return;
+        state.stats=publicStats(stats);
+        this.broadcast(this.status());
+      } catch { /* Optional display data must not interrupt a turn. */ }
+    },180);
+  }
   handle(e) {
     const s = this.state;
     this.timeline.event(e);
     switch (e.type) {
       case 'agent_start': s.streaming = true; break;
       case 'agent_end': this.flush(); return;
-      case 'agent_settled': s.streaming=false; s.retry=null; this.flush(); break;
+      case 'message_end': case 'turn_end': this.scheduleStats(); return;
+      case 'agent_settled': s.streaming=false; s.retry=null; this.flush(); this.scheduleStats(); break;
       case 'session_info_changed': s.name=e.name;break;
       case 'thinking_level_changed': s.level=e.level;break;
       case 'summarization_retry_scheduled': s.retry='Reintento de resumen '+e.attempt+'/'+e.maxAttempts;break;
@@ -167,6 +191,7 @@ export class Session {
       case 'compaction_start': s.compacting = true; break;
       case 'compaction_end':
         s.compacting = false;
+        this.scheduleStats();
         if (e.errorMessage) this.broadcast({type:'error',error:e.errorMessage});
         break;
       case 'auto_retry_start': s.retry = 'Reintento ' + e.attempt + '/' + e.maxAttempts; break;
@@ -252,6 +277,8 @@ export class Session {
       case 'get_available_models': reply({models:(await call()).models.map(modelInfo)}); return;
       case 'set_model':
         s.model = modelInfo(await call({provider:string(req.provider,200),modelId:string(req.modelId,512)}));
+        s.billing=await billingMode(this.config,s.model.provider);
+        this.scheduleStats();
         s.levels = (await this.rpc.call('get_available_thinking_levels')).levels;
         s.level = (await this.rpc.call('get_state')).thinkingLevel;
         break;
@@ -264,7 +291,13 @@ export class Session {
       case 'set_follow_up_mode': await call({mode:mode()}); s.follow = req.mode; break;
       case 'set_auto_compaction': await call({enabled:!!req.enabled}); s.auto = !!req.enabled; break;
       case 'set_auto_retry': await call({enabled:!!req.enabled}); s.autoRetry = !!req.enabled; break;
-      case 'get_session_stats': reply({stats:await call()}); return;
+      case 'get_session_stats': {
+        const stats=await call();
+        if(stats.sessionId!==this.id || s!==this.state) return;
+        s.stats=publicStats(stats);
+        reply({stats:s.stats});
+        return;
+      }
       case 'provider_usage': {
         const rpc=this.rpc;
         const {model}=await rpc.call('get_state');
@@ -308,7 +341,7 @@ export class Session {
         } catch (e) {
           this.timeline.message({role:'bashExecution',command,output:e.message,exitCode:1});
           throw e;
-        } finally { s.bash = false; this.flush(); this.broadcast(this.status()); }
+        } finally { s.bash = false; this.flush(); this.scheduleStats(); this.broadcast(this.status()); }
         break;
       }
       case 'compact': case 'clone': case 'fork': {

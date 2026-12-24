@@ -13,25 +13,47 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import org.json.JSONObject
+import androidx.compose.ui.text.TextRange
 import kotlin.math.abs
 import kotlin.math.ceil
 
-internal fun terminalText(frame:JSONObject):String {
+internal fun terminalText(frame:JSONObject):String=terminalSource(frame).text
+
+internal fun terminalSource(frame:JSONObject,rowHit:Int=-1,colHit:Int=-1):CopySource {
     val lines=frame.getJSONArray("lines")
-    return buildString {
+    val wrapped=frame.optJSONArray("wrapped")
+    val continuation=BooleanArray(lines.length())
+    if(wrapped!=null) repeat(wrapped.length()) {
+        val index=wrapped.optInt(it)
+        if(index in continuation.indices) continuation[index]=true
+    }
+    var hit=-1
+    val text=buildString {
         repeat(lines.length()) { y ->
+            if(y>0 && !continuation[y]) append('\n')
             var col=0
             val row=lines.getJSONArray(y)
             repeat(row.length()) { i ->
                 val run=row.getJSONArray(i)
                 val x=run.getInt(0)
                 repeat((x-col).coerceAtLeast(0)) { append(' ') }
-                append(run.getString(1))
+                val part=run.getString(1)
+                if(y==rowHit && colHit>=x && colHit<x+run.getInt(5))
+                    hit=length+if(part.length==run.getInt(5)) colHit-x else 0
+                append(part)
                 col=x+run.getInt(5)
             }
-            append('\n')
+            if(y+1<continuation.size && continuation[y+1]) {
+                repeat((frame.optInt("cols",col)-col).coerceIn(0,320)){append(' ')}
+            }
         }
     }.trimEnd()
+    if(hit !in text.indices || text[hit].isWhitespace()) return CopySource(text)
+    var start=hit
+    var end=hit+1
+    while(start>0 && !text[start-1].isWhitespace()) start--
+    while(end<text.length && !text[end].isWhitespace()) end++
+    return CopySource(text,TextRange(start,end))
 }
 
 // A native view is also the IME target. The server owns the ANSI state, including
@@ -41,6 +63,7 @@ internal class TerminalView(context:Context):View(context) {
     var scroll:(Int)->Unit={}
     var measured:(Pair<Int,Int>)->Unit={}
     var focusInput:()->Unit={}
+    var selectText:(CopySource)->Unit={}
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         typeface=Typeface.MONOSPACE
     }
@@ -121,16 +144,39 @@ internal class TerminalView(context:Context):View(context) {
         context.getSystemService(InputMethodManager::class.java).showSoftInput(this,InputMethodManager.SHOW_IMPLICIT)
     }
     private var start=0f
+    private var startX=0f
     private var dragging=false
+    private val hold=Runnable {
+        val current=frame?:return@Runnable
+        val left=((width-cell*current.getInt("cols"))/2).coerceAtLeast(0f)
+        val source=terminalSource(current,(start/step).toInt(),((startX-left)/cell).toInt())
+        if(source.text.isNotBlank()) {
+            dragging=true
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            selectText(source)
+        }
+    }
+    override fun onDetachedFromWindow() {
+        removeCallbacks(hold)
+        super.onDetachedFromWindow()
+    }
     override fun onTouchEvent(event:MotionEvent):Boolean {
         when(event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {start=event.y;dragging=false}
+            MotionEvent.ACTION_DOWN -> {
+                start=event.y;startX=event.x;dragging=false
+                postDelayed(hold,ViewConfiguration.getLongPressTimeout().toLong())
+            }
             MotionEvent.ACTION_MOVE -> {
-                if(abs(event.y-start)>ViewConfiguration.get(context).scaledTouchSlop) dragging=true
+                val slop=ViewConfiguration.get(context).scaledTouchSlop
+                if(abs(event.y-start)>slop || abs(event.x-startX)>slop) {
+                    removeCallbacks(hold)
+                    dragging=true
+                }
                 val rows=((event.y-start)/step).toInt()
                 if(dragging && rows!=0) {scroll(rows);start+=rows*step}
             }
-            MotionEvent.ACTION_UP -> if(!dragging) performClick()
+            MotionEvent.ACTION_UP -> {removeCallbacks(hold);if(!dragging) performClick()}
+            MotionEvent.ACTION_CANCEL -> removeCallbacks(hold)
         }
         return true
     }

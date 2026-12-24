@@ -31,6 +31,22 @@ async function providers(runtime) {
       oauth:!!provider?.auth.oauth,api:!!provider?.auth.apiKey?.login};
   }).sort((a,b)=>Number(b.stored)-Number(a.stored)||a.name.localeCompare(b.name));
 }
+// Pi knows which OAuth integrations are subscriptions. Resolving a billing
+// label must never issue an account request or refresh an access token.
+export async function billingMode(config,provider) {
+  if(!provider) return 'unknown';
+  let runtime;
+  try {
+    const {AuthStorage,ModelRuntime}=await (config.sdk ??= sdk(config));
+    const credentials=AuthStorage.create(join(config.agentDir,'auth.json'));
+    runtime=await ModelRuntime.create({credentials,modelsPath:join(config.agentDir,'models.json'),
+      allowModelNetwork:false,refreshOnCreate:false});
+    const stored=await credentials.read(provider);
+    if(stored?.type==='oauth' && runtime.getProvider(provider)?.auth.oauth?.isSubscription) return 'subscription';
+    return stored?.type==='api_key' || runtime.hasConfiguredAuth(provider)?'api':'unknown';
+  } catch {return 'unknown';}
+  finally {await runtime?.dispose();}
+}
 export async function queryBalance(config,model) {
   const {AuthStorage,ModelRuntime}=await (config.sdk ??= sdk(config));
   const credentials=AuthStorage.create(join(config.agentDir,'auth.json'));

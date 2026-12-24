@@ -34,6 +34,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import kotlinx.coroutines.launch
+import org.commonmark.node.BlockQuote
+import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.Code
+import org.commonmark.node.Document
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.IndentedCodeBlock
+import org.commonmark.node.Node
+import org.commonmark.node.Paragraph
+import android.text.Spanned
+import kotlinx.coroutines.delay
 
 @Composable
 fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
@@ -113,22 +123,26 @@ fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean) {
         if (text.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             if (streaming || row.optBoolean("failed")) {
-                Text(text,color=if(row.optBoolean("failed")) Red else Ink,fontSize=16.sp,lineHeight=24.sp)
+                SelectionContainer {Text(text,color=if(row.optBoolean("failed")) Red else Ink,fontSize=16.sp,lineHeight=24.sp)}
             } else {
-                AndroidView(modifier=Modifier.fillMaxWidth(), factory={context ->
-                    TextView(context).apply {
-                        textSize=16.5f
-                        setTextColor(Ink.toArgb())
-                        setLinkTextColor(Mint.toArgb())
-                        setLineSpacing(0f,1.18f)
-                        setTextIsSelectable(true)
+                val parts=remember(text,renderer){messageParts(renderer,text)}
+                Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    parts.forEach {part->
+                        when(part) {
+                            is MessagePart.Prose->{
+                                FormattedText(renderer,part.content)
+                                part.nested.forEachIndexed {index,block->
+                                    Row(Modifier.fillMaxWidth().bubble().padding(horizontal=14.dp),
+                                        verticalAlignment=Alignment.CenterVertically) {
+                                        Text("Bloque "+(index+1)+" · "+block.label,color=Muted,fontSize=13.sp,modifier=Modifier.weight(1f))
+                                        CopyBlockButton(block.text)
+                                    }
+                                }
+                            }
+                            is MessagePart.Snippet->SharedBlock(part.label,part.text)
+                        }
                     }
-                }, update={ view ->
-                    if (view.tag != text) {
-                        renderer.setMarkdown(view,text)
-                        view.tag=text
-                    }
-                })
+                }
             }
         }
     }
@@ -190,4 +204,103 @@ fun CodeBlock(label:String,text:String,color:Color) {
                 color=color,fontFamily=FontFamily.Monospace,fontSize=12.sp,lineHeight=18.sp)
         }
     }
+}
+
+internal sealed interface MessagePart {
+    data class Prose(val content:Spanned,val nested:List<Snippet>):MessagePart
+    data class Snippet(val label:String,val text:String):MessagePart
+}
+
+// Use the existing Markdown parser, including its handling of nested, indented,
+// longer or tilde fences. Copy the literal, never the fence or its language tag.
+internal fun messageParts(renderer:Markwon,text:String):List<MessagePart> {
+    val result=mutableListOf<MessagePart>()
+    var prose=Document()
+    fun flush() {
+        if(prose.firstChild!=null) {
+            // Preserve list numbering when a list item contains a code block.
+            val nested=mutableListOf<MessagePart.Snippet>()
+            prose.accept(object:AbstractVisitor() {
+                override fun visit(block:FencedCodeBlock) {
+                    nested.add(MessagePart.Snippet(block.info.orEmpty().take(30).ifBlank {"Texto"},block.literal.removeSuffix("\n")))
+                }
+                override fun visit(block:IndentedCodeBlock) {
+                    nested.add(MessagePart.Snippet("Código",block.literal.removeSuffix("\n")))
+                }
+            })
+            result.add(MessagePart.Prose(renderer.render(prose),nested))
+            prose=Document()
+        }
+    }
+    fun snippet(label:String,body:String) {
+        flush()
+        result.add(MessagePart.Snippet(label,body.removeSuffix("\n")))
+    }
+    var node:Node?=renderer.parse(text).firstChild
+    while(node!=null) {
+        val next=node.next
+        val only=node.firstChild?.takeIf {it.next==null}
+        when {
+            node is FencedCodeBlock->snippet(node.info.orEmpty().substringBefore(' ').take(30).ifBlank {"Texto"},node.literal)
+            node is IndentedCodeBlock->snippet("Código",node.literal)
+            node is BlockQuote->{
+                val doc=Document()
+                doc.appendChild(node)
+                snippet("Cita",renderer.render(doc).toString())
+            }
+            node is Paragraph && only is Code->snippet("Código",only.literal)
+            else->prose.appendChild(node)
+        }
+        node=next
+    }
+    flush()
+    return result
+}
+
+@Composable
+private fun FormattedText(renderer:Markwon,content:Spanned) {
+    AndroidView(modifier=Modifier.fillMaxWidth(),factory={context->
+        TextView(context).apply {
+            textSize=16.5f
+            setTextColor(Ink.toArgb())
+            setLinkTextColor(Mint.toArgb())
+            setLineSpacing(0f,1.18f)
+            setTextIsSelectable(true)
+        }
+    },update={view->
+        if(view.tag!==content) {
+            renderer.setParsedMarkdown(view,content)
+            view.tag=content
+        }
+    })
+}
+
+@Composable
+private fun CopyBlockButton(text:String) {
+    val clipboard=LocalClipboardManager.current
+    var copied by remember(text){mutableStateOf(false)}
+    LaunchedEffect(copied){if(copied){delay(1700);copied=false}}
+    TextButton(onClick={clipboard.setText(AnnotatedString(text));copied=true}) {
+        Icon(if(copied) icons.Check else icons.ContentCopy,null,tint=if(copied) Mint else Ink,modifier=Modifier.size(16.dp))
+        Text(if(copied) "Copiado" else "Copiar",fontSize=13.sp,modifier=Modifier.padding(start=7.dp),color=if(copied) Mint else Ink)
+    }
+}
+
+@Composable
+private fun SharedBlock(label:String,text:String) {
+    var select by remember(text){mutableStateOf(false)}
+    val shape=RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(Surface).border(1.dp,Edge,shape)) {
+        Row(Modifier.fillMaxWidth().padding(start=15.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+            Text(label,Modifier.weight(1f),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
+            Action(icons.SelectAll,"Seleccionar fragmento",Muted){select=true}
+            CopyBlockButton(text)
+        }
+        HorizontalDivider(color=Edge)
+        SelectionContainer {
+            Text(text,Modifier.fillMaxWidth().padding(15.dp),color=Ink,fontFamily=FontFamily.Monospace,
+                fontSize=14.sp,lineHeight=20.sp)
+        }
+    }
+    if(select) CopySelection(CopySource(text)){select=false}
 }

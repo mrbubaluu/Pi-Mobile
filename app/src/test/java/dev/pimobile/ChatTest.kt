@@ -327,6 +327,59 @@ class ChatTest {
         ui.runOnIdle {check(wire.last().str("data")=="/model\r")}
     }
 
+    @Test fun fragmentsAndSessionMeter() {
+        val vm=Chat(ApplicationProvider.getApplicationContext(),ServerProfile("demo","Estudio","100.72.10.11:8787",""))
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"project":"Catálogo","id":"meter","billing":"subscription","model":{"provider":"openai-codex","name":"GPT-6 Luna"}}""")
+        vm.stats=JSONObject("""{"tokens":{"input":8500,"output":405,"cacheRead":1000},"cost":0.0725,"contextUsage":{"percent":32.5,"contextWindow":100000,"tokens":32500}}""")
+        val response="Para comprobar el proyecto ejecuta este comando.\n\n~~~bash\ngit status --short\n~~~\n\nPuedes guardar esta nota en el README.\n\n~~~text\nRevisar el catálogo y confirmar los cambios.\n~~~"
+        vm.rows.add(JSONObject().put("id","a").put("role","assistant").put("text",response))
+        render(vm)
+        ui.onNodeWithText("32,5 %",useUnmergedTree=true).assertIsDisplayed()
+        ui.onNodeWithText("7,25 ¢",substring=true,useUnmergedTree=true).assertIsDisplayed()
+        screen("snippets")
+        val clipboard=ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+        ui.onAllNodesWithText("Copiar")[0].performClick()
+        ui.runOnIdle {check(clipboard.primaryClip!!.getItemAt(0).text.toString()=="git status --short")}
+        ui.onAllNodesWithText("Copiar").onLast().performClick()
+        ui.runOnIdle {check(clipboard.primaryClip!!.getItemAt(0).text.toString()=="Revisar el catálogo y confirmar los cambios.")}
+        ui.onNodeWithContentDescription("Contexto",substring=true).performClick()
+        ui.onNodeWithText("Ventana del modelo").assertIsDisplayed()
+        ui.onNodeWithText("Uso y créditos").performScrollTo().performClick()
+        ui.runOnIdle {
+            vm.fetchingUsage=false
+            vm.usage=JSONObject("""{"provider":"openai-codex","account":{"windows":[{"used":18,"seconds":18000,"resets":1798110000},{"used":55,"seconds":604800,"resets":1798600000}],"unit":"créditos","balance":0},"at":1798100400000,"local":{"cost":0.0725,"tokens":9905,"responses":3}}""")
+        }
+        ui.onNodeWithText("Límite de 5 horas").assertIsDisplayed()
+        ui.onNodeWithText("82 %").assertIsDisplayed()
+        ui.onNodeWithText("Límite semanal").assertIsDisplayed()
+        ui.onNodeWithText("45 %").assertIsDisplayed()
+        screen("subscription")
+        check(contextPercent(JSONObject("""{"tokens":null,"contextWindow":12000,"percent":null}"""))=="—")
+        check(sessionCents(JSONObject().put("cost",0.00001))=="<0,01 ¢")
+        val markwon=io.noties.markwon.Markwon.create(ui.activity)
+        val snippets=messageParts(markwon,"Intro\n\n    echo hola\n\n> Nota del día\n\n~~~kt\n  val x = 1\n~~~").filterIsInstance<MessagePart.Snippet>()
+        check(snippets.map{it.text}==listOf("echo hola","Nota del día","  val x = 1"))
+        val nested=messageParts(markwon,"1. Ejemplo\n\n   ~~~sh\n   git status\n   ~~~")
+        check((nested.single() as MessagePart.Prose).nested.single().text=="git status")
+    }
+
+    @Test fun copySelectedTerminalText() {
+        val data=JSONObject("""{"lines":[[[0,"git sta",1,0,0,7]],[[0,"tus archivo",1,0,0,11]],[[0,"otro",1,0,0,4]]],"wrapped":[1]}""")
+        val source=terminalSource(data,1,1)
+        check(source.text=="git status archivo\notro")
+        check(source.text.substring(source.selection.start,source.selection.end)=="status")
+        var dismissed=false
+        ui.setContent {MaterialTheme(colorScheme=PiColors){CopySelection(source){dismissed=true}}}
+        ui.onNodeWithText("Copiar selección").performClick()
+        val clipboard=ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+        ui.runOnIdle {
+            check(dismissed)
+            check(clipboard.primaryClip!!.getItemAt(0).text.toString()=="status")
+        }
+    }
+
     @Test fun projectBrowser() {
         val vm=Chat(ApplicationProvider.getApplicationContext())
         vm.paired=true
@@ -413,6 +466,7 @@ class ChatTest {
         try {
             ui.runOnIdle { vm.connect() }
             waitFor {vm.ready}
+            check(vm.stats.has("tokens") && vm.stats.has("cost"))
             ui.onNodeWithContentDescription("Opciones de Pi").performClick()
             ui.onNodeWithText("Uso y créditos").performClick()
             waitFor {!vm.fetchingUsage && vm.usage.has("local")}

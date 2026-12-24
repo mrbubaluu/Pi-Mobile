@@ -28,9 +28,15 @@ import org.json.JSONObject
 import androidx.compose.ui.platform.LocalUriHandler
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
+import java.text.NumberFormat
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.progressSemantics
 
-private fun formattedTime(ms:Long):String=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(ms))
-private fun price(value:Double,unit:String):String="%,.4f %s".format(value,unit)
+private val spanish=Locale.forLanguageTag("es-ES")
+private fun formattedTime(ms:Long):String=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT,spanish).format(Date(ms))
+private fun price(value:Double,unit:String):String=compactNumber(value,4)+" "+unit
 
 @Composable
 private fun Metric(label:String,value:String) {
@@ -58,9 +64,20 @@ fun ProviderUsage(vm:Chat) {
         result.has("error") -> Text(result.str("error"),color=Red)
         account==null || local==null || result.str("provider")!=provider -> Text("Actualiza para consultar el proveedor actual.",color=Muted)
         else -> {
+            val windows=account.objects("windows")
+            if(windows.isNotEmpty()) {
+                Section("Límites de la suscripción")
+                Group {
+                    windows.forEachIndexed {index,window->
+                        if(index>0) HorizontalDivider(Modifier.padding(horizontal=18.dp),color=Edge)
+                        QuotaWindow(window)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
             if(!account.isNull("balance")) {
                 Column(Modifier.fillMaxWidth().background(DarkMint,RoundedCornerShape(22.dp)).padding(20.dp)) {
-                    Text("Saldo de la cuenta",color=Ink,fontSize=14.sp)
+                    Text(if(windows.isNotEmpty()) "Saldo de créditos" else "Saldo de la cuenta",color=Ink,fontSize=14.sp)
                     Text(price(account.getDouble("balance"),account.str("unit")),color=Mint,
                         fontSize=28.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(top=6.dp))
                 }
@@ -72,28 +89,12 @@ fun ProviderUsage(vm:Chat) {
                 Section("Uso de la clave")
                 Group {keyMetrics.forEach {(id,title)->Metric(title,price(account.getDouble(id),"USD"))}}
             }
-            account.objects("windows").forEach {window->
-                val used=window.getDouble("used").toFloat().coerceIn(0f,100f)
-                val period=window.optLong("seconds")
-                Section(when {
-                    period<=0 -> "Cuota"
-                    period%86400L==0L -> "Cuota de "+period/86400+" días"
-                    period%3600L==0L -> "Cuota de "+period/3600+" h"
-                    else -> "Cuota de "+period/60+" min"
-                })
-                Group {
-                    Metric("Disponible","%.1f %%".format(100f-used))
-                    LinearProgressIndicator(progress={1f-used/100f},modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),
-                        color=Mint,trackColor=Raised)
-                    if(window.optLong("resets")>0) Metric("Se renueva",formattedTime(window.getLong("resets")*1000L))
-                }
-            }
             if(account.str("note").isNotBlank()) Text(account.str("note"),color=Muted,fontSize=14.sp,lineHeight=19.sp,
                 modifier=Modifier.padding(horizontal=7.dp,vertical=12.dp))
             Section("Este proveedor en la sesión")
             Group {
                 Metric("Respuestas de Pi",local.str("responses"))
-                Metric("Tokens con caché","%,d".format(local.optLong("tokens")))
+                Metric("Tokens con caché",NumberFormat.getIntegerInstance(spanish).format(local.optLong("tokens")))
                 Metric("Coste estimado",price(local.optDouble("cost",0.0),"USD"))
             }
             Text("Incluye las ramas del chat. La estimación de Pi puede diferir del importe facturado.",
@@ -118,4 +119,88 @@ fun ProviderUsage(vm:Chat) {
         runCatching {browser.openUri(link)}.onFailure {vm.notice="No se pudo abrir el navegador";vm.sheet=""}
     }
     Option(icons.PieChartOutline,"Uso total de la sesión","Todos los modelos y herramientas") {vm.show("stats")}
+}
+
+private fun compactNumber(number:Double,digits:Int):String=NumberFormat.getNumberInstance(spanish).run {
+    maximumFractionDigits=digits
+    isGroupingUsed=false
+    format(number)
+}
+
+internal fun sessionCents(stats:JSONObject):String {
+    val cents=stats.optDouble("cost")*100
+    return when {
+        !cents.isFinite()->"—"
+        cents>0 && cents<0.01->"<0,01 ¢"
+        else->compactNumber(cents,2)+" ¢"
+    }
+}
+
+internal fun contextPercent(context:JSONObject?):String {
+    val used=context?.optDouble("percent")?:Double.NaN
+    if(!used.isFinite()) return "—"
+    if(used>0 && used<0.1) return "<0,1 %"
+    return compactNumber(used,1)+" %"
+}
+
+@Composable
+fun SessionMeter(vm:Chat) {
+    val context=vm.stats.optJSONObject("contextUsage")
+    val used=context?.optDouble("percent")?.takeIf {it.isFinite()}?.toFloat()
+    val color=when {
+        used==null->Muted
+        used>=90f->Red
+        used>=75f->Color(0xFFFFCF85)
+        else->Mint
+    }
+    val percent=contextPercent(context)
+    val cost=sessionCents(vm.stats)
+    val mode=when(vm.state.str("billing")) {
+        "api"->"API"
+        "subscription"->"Sub"
+        else->"Pi"
+    }
+    Row(Modifier.fillMaxWidth().clip(CircleShape)
+        .semantics {contentDescription="Contexto $percent. Coste estimado de la sesión $cost. Ver uso de la sesión"}
+        .clickable(enabled=vm.ready){vm.show("stats")}.padding(vertical=4.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        CircularProgressIndicator(progress={(used?:0f).coerceIn(0f,100f)/100f},modifier=Modifier.size(13.dp),
+            color=color,trackColor=Muted.copy(.4f),strokeWidth=2.dp)
+        Text(percent,Modifier.padding(start=5.dp),fontSize=12.sp,lineHeight=16.sp,color=color,maxLines=1)
+        Text("  ·  $mode ≈ $cost",fontSize=12.sp,lineHeight=16.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun QuotaWindow(window:JSONObject) {
+    val seconds=window.optLong("seconds")
+    val title=when {
+        seconds==604800L->"Límite semanal"
+        seconds==86400L->"Límite diario"
+        seconds<=0->"Cuota disponible"
+        seconds%86400L==0L->"Límite de "+seconds/86400+" días"
+        seconds%3600L==0L->"Límite de "+seconds/3600+" horas"
+        else->"Límite de "+seconds/60+" min"
+    }
+    val remaining=(100.0-window.getDouble("used")).coerceIn(0.0,100.0)
+    val label=compactNumber(remaining,1)+" %"
+    val tone=when {
+        remaining<=10->Red
+        remaining<=25->Color(0xFFFFCF85)
+        else->Mint
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=18.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text(title,Modifier.weight(1f),fontWeight=FontWeight.Medium,color=Ink,fontSize=16.sp)
+            Text(label,color=tone,fontWeight=FontWeight.SemiBold,fontSize=19.sp)
+        }
+        val value=remaining.toFloat()/100f
+        Box(Modifier.fillMaxWidth().padding(vertical=12.dp).height(11.dp).clip(CircleShape)
+            .background(Color(0xFF393939)).progressSemantics(value)) {
+            if(value>0) Box(Modifier.fillMaxHeight().fillMaxWidth(value).background(tone,CircleShape))
+        }
+        val reset=window.optLong("resets")
+        Text(if(reset>0) "Disponible · Se renueva el "+formattedTime(reset*1000L) else "Disponible",
+            color=Muted,fontSize=13.sp,lineHeight=18.sp)
+    }
 }

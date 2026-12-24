@@ -245,7 +245,14 @@ fun Panel(vm:Chat) {
                     }
                 }
                 "usage" -> item { ProviderUsage(vm) }
-                "stats" -> item { Stats(vm.stats) }
+                "stats" -> item {
+                    Stats(vm.stats)
+                    Text(if(vm.state.str("billing")=="subscription")
+                        "El modelo activo usa una suscripción. El coste en céntimos de dólar es la estimación de Pi para toda la sesión. La cuota disponible se consulta por separado."
+                    else "Pi estima el coste de todos los modelos de esta sesión en dólares. Sin una tarifa registrada, puede mostrar cero.",
+                        color=Muted,fontSize=14.sp,lineHeight=19.sp,modifier=Modifier.padding(12.dp))
+                    Option(icons.Insights,"Uso y créditos",vm.state.optJSONObject("model")?.str("provider").orEmpty()){vm.show("usage")}
+                }
             }
         }
     }
@@ -263,8 +270,11 @@ fun Stats(stats:JSONObject) {
         "Tokens de entrada" to tokens.str("input"),
         "Tokens de salida" to tokens.str("output"),
         "Tokens en caché" to tokens.str("cacheRead"),
-        "Contexto utilizado" to (context?.let { if (!it.isNull("percent")) "%.1f %%".format(it.optDouble("percent")) else null } ?: "—"),
-        "Coste estimado" to ("%.5f USD".format(stats.optDouble("cost",0.0)))
+        "Contexto utilizado" to contextPercent(context),
+        "Tokens en contexto" to (context?.let {if(it.isNull("tokens")) "—" else "%,d".format(it.optLong("tokens"))} ?: "—"),
+        "Ventana del modelo" to (context?.let {if(it.isNull("contextWindow")) "—" else "%,d".format(it.optLong("contextWindow"))} ?: "—"),
+        "Coste en céntimos" to sessionCents(stats),
+        "Coste estimado" to (if(stats.isNull("cost")) "—" else "%.5f USD".format(stats.optDouble("cost")))
     )
     Group {
         details.forEach { (key,value) ->

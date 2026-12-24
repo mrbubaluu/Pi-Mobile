@@ -1,6 +1,8 @@
 import pty from 'node-pty';
 import headless from '@xterm/headless';
 import serialize from '@xterm/addon-serialize';
+import {execFile} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 
 function dimensions({cols,rows}) {
   if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols<12 || cols>320 || rows<3 || rows>160)
@@ -65,7 +67,18 @@ export class NativePi {
     this.serialize=new serialize.SerializeAddon();
     this.screen.loadAddon(this.serialize);
     const shell=kind==='shell';
-    this.proc=pty.spawn(shell?'/bin/bash':config.pi,shell?['-i']:['--offline',...(config.args||[]),'--session-id',id],{
+    let program=shell?'/bin/bash':config.pi;
+    let args=shell?['-i']:['--offline',...(config.args||[]),'--session-id',id];
+    // Interactive Bash runs as an ordinary login user in its own PTY. Pi and
+    // RPC commands remain children of the restricted bridge service.
+    if(shell && process.env.PI_MOBILE_USER_SHELL==='1') {
+      this.unit='pi-mobile-bash-'+randomUUID()+'.service';
+      program='/usr/bin/systemd-run';
+      args=['--user','--quiet','--pty','--wait','--collect','--same-dir','--unit='+this.unit,
+        '--property=PartOf=pi-mobile.service','--property=TimeoutStopSec=3s','--property=UMask=0077',
+        '--setenv=TERM=xterm-256color','--setenv=COLORTERM=truecolor','--setenv=PATH','/bin/bash','-i'];
+    }
+    this.proc=pty.spawn(program,args,{
       name:'xterm-256color',cwd:config.projects[project],cols:60,rows:24,
       env:{...process.env,TERM:'xterm-256color',COLORTERM:'truecolor',PI_CODING_AGENT_DIR:config.agentDir}
     });
@@ -104,13 +117,14 @@ export class NativePi {
     const {cols,rows,buffer,modes}=this.screen;
     const b=buffer.active;
     this.offset=Math.min(this.offset,b.baseY);
-    const lines=[];
+    const lines=[],wrapped=[];
     const cell=b.getNullCell();
     for(let i=0;i<rows;i++){
       const line=b.getLine(b.baseY-this.offset+i);
+      if(i && line?.isWrapped) wrapped.push(i);
       lines.push(line?runs(line,cols,cell):[]);
     }
-    this.client.deliver({type:'terminal_frame',cols,rows,lines,offset:this.offset,history:b.baseY,
+    this.client.deliver({type:'terminal_frame',cols,rows,lines,wrapped,offset:this.offset,history:b.baseY,
       x:Math.min(cols-1,b.cursorX),y:this.hideCursor||this.offset?-1:b.cursorY,
       applicationCursor:modes.applicationCursorKeysMode});
   }
@@ -166,6 +180,7 @@ export class NativePi {
   }
   close() {
     if(this.stopped || this.force) return;
+    if(this.unit) execFile('/usr/bin/systemctl',['--user','--no-block','stop',this.unit],{timeout:5000},()=>{});
     this.proc.kill(this.kind==='shell'?'SIGHUP':'SIGTERM');
     this.force=setTimeout(()=>{if(!this.stopped) this.proc.kill('SIGKILL');},4000).unref();
   }

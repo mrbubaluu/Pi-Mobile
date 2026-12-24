@@ -131,7 +131,11 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws.sendMsg('open',{project:'../outside'});
   await ws.next('error');
   ws.sendMsg('open',{project:'lab'});
-  const session=(await ws.next('snapshot')).state.id;
+  const initial=(await ws.next('snapshot')).state;
+  const session=initial.id;
+  assert.equal(initial.stats.cost,0);
+  assert.ok(initial.stats.contextUsage.contextWindow>0);
+  assert.equal(initial.stats.sessionFile,undefined);
   const second=await connect();
   second.sendMsg('auth',{code:new Access(dir).issue()});
   assert.equal((await second.next('welcome')).projectPaths.lab,projects.lab);
@@ -161,6 +165,7 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws.sendMsg('prompt',{session,mode:'steer',message:'Read the sample\u2028file',request:'1'});
   await ws.next('prompt');
   await ws.next('patch',e=>e.rows.some(r=>r.role==='tool' && r.text==='móvil'));
+  await ws.next('state',e=>e.state.stats?.toolCalls>=1);
   await ws.next('patch',e=>e.rows.some(r=>r.text==='Listo' && r.running));
   ws.sendMsg('prompt',{session,mode:'followUp',message:'Continue',request:'2'});
   await ws.next('state',e=>e.state.queued.length>0);

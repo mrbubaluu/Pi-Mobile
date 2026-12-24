@@ -403,6 +403,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                     tree = emptyList()
                 }
                 state = next
+                next.optJSONObject("stats")?.let {stats=it}
                 vault.prefs.edit().putString("project",project).putString("session",current).apply()
                 questions = msg.objects("questions")
                 commands = msg.objects("commands")
@@ -421,6 +422,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             }
             "state" -> {
                 state = msg.getJSONObject("state")
+                state.optJSONObject("stats")?.let {stats=it}
                 if(state.optBoolean("native")) starting=false
                 questions = msg.objects("questions")
             }

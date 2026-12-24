@@ -52,7 +52,7 @@ fun LazyListScope.management(vm:Chat,page:String,query:String,change:(String)->U
                 Spacer(Modifier.height(10.dp))
                 Group {
                     Option(icons.AutoAwesome,"Abrir Pi en esta sesión","Interfaz interactiva de Pi",tone=Mint){vm.native()}
-                    Option(icons.Terminal,"Abrir terminal Bash","Ejecutar comandos sin Pi con tu usuario del servidor"){vm.native(shell=true)}
+                    Option(icons.Terminal,"Abrir terminal Bash","Tu usuario del servidor · sudo según permisos"){vm.native(shell=true)}
                 }
                 Section("Comandos de Pi")
                 Text("Elige uno para prepararlo. Pulsa Intro para ejecutarlo.",color=Muted,
