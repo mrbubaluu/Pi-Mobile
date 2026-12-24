@@ -171,6 +171,88 @@ class ChatTest {
         ui.onNodeWithContentDescription("Llamar a Pi").assertDoesNotExist()
     }
 
+    @Test fun callAvatarKeepsChatScrollableAndPresetsDoNotChangeTheCall() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = Chat(context, ServerProfile("avatars","Estudio","100.72.10.11:8787",""))
+        vm.paired = true
+        vm.ready = true
+        vm.callAgentAvailable = true
+        vm.state = JSONObject("""{"project":"lab","id":"session","model":{"name":"Pi"}}""")
+        val wire = collectWire(vm)
+        repeat(24) { vm.rows.add(JSONObject().put("id", "row$it").put("role", "user").put("text", "Mensaje $it")) }
+        render(vm)
+        val audio = FakeCallAudio()
+        val call = ui.runOnIdle { vm.startCall(audio); vm.call!! }
+        val orbit = ui.onNodeWithContentDescription("Avatar de llamada: Órbita azul")
+        val idleWidth = orbit.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width
+        ui.runOnIdle { repeat(5) { audio.frame(ShortArray(VoiceDetector.SAMPLES) { 3500 }) } }
+        ui.onNodeWithText("Te escucho…").assertIsDisplayed()
+        check(orbit.fetchSemanticsNode().boundsInRoot.width > idleWidth)
+        ui.onNodeWithContentDescription("Silenciar envíos").performClick()
+        check(orbit.fetchSemanticsNode().boundsInRoot.width < idleWidth)
+        ui.onNodeWithContentDescription("Reactivar envíos").performClick()
+        orbit.performTouchInput { swipeDown() }
+        ui.onNodeWithContentDescription("Último mensaje").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Colgar").assertIsDisplayed()
+
+        val edit = ui.onNodeWithContentDescription("Personalizar avatar")
+        edit.performClick()
+        ui.onNodeWithText("Nube").performClick()
+        ui.onNodeWithContentDescription("Cerrar editor de avatar").performClick()
+        orbit.assertIsDisplayed()
+        edit.performClick()
+        ui.onNodeWithText("Nube").performClick()
+        ui.onNodeWithContentDescription("Aplicar avatar").performClick()
+        ui.onNodeWithContentDescription("Avatar de llamada: Nube").assertIsDisplayed()
+        ui.runOnIdle {
+            check(vm.call === call && wire.single().str("type") == "call_prepare")
+            check(CallAvatarLibrary(context).selected.name == "Nube")
+        }
+        edit.performClick()
+        ui.onNodeWithText("Solo chat").performClick()
+        ui.onNodeWithContentDescription("Aplicar avatar").performClick()
+        ui.onNodeWithContentDescription("Avatar de llamada", substring = true).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Silenciar envíos").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Colgar").performClick()
+        ui.onNodeWithContentDescription("Personalizar avatar").assertDoesNotExist()
+    }
+
+    @Test fun importCallAvatarBeforeCalling() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = Chat(context, ServerProfile("avatar-picker","Estudio","100.72.10.11:8787",""))
+        vm.paired = true
+        vm.ready = true
+        vm.callAgentAvailable = true
+        vm.state = JSONObject("""{"project":"lab","id":"session","model":{"name":"Pi"}}""")
+        val wire = collectWire(vm)
+        val uri = android.net.Uri.parse("content://example.test/avatar")
+        val resolver = org.robolectric.Shadows.shadowOf(context.contentResolver)
+        resolver.registerInputStreamSupplier(uri) { avatarGifFixture().inputStream() }
+        render(vm)
+        ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+        ui.onNodeWithText("Avatar de llamada").performScrollTo().performClick()
+        ui.onNodeWithText("Importar GIF").assertIsDisplayed().performClick()
+        ui.runOnIdle {
+            val activity = org.robolectric.Shadows.shadowOf(ui.activity)
+            val pick = activity.nextStartedActivityForResult.intent
+            check(pick.action == android.content.Intent.ACTION_OPEN_DOCUMENT)
+            check(pick.getStringArrayExtra(android.content.Intent.EXTRA_MIME_TYPES).orEmpty().contentEquals(arrayOf("image/gif")))
+            activity.receiveResult(pick, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+        }
+        ui.waitUntil(5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            CallAvatarLibrary(context).gifs.size == 1
+        }
+        ui.onNodeWithContentDescription("Aplicar avatar").assertIsEnabled().performClick()
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.runOnIdle {
+            check(wire.isEmpty() && CallAvatarLibrary(context).selected.gif?.isFile == true)
+            vm.startCall(FakeCallAudio())
+        }
+        ui.onNodeWithContentDescription("Avatar de llamada: GIF personal").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Colgar").performClick()
+    }
+
     @Test fun pairingAndChat() {
         val vm = Chat(ApplicationProvider.getApplicationContext(),
             ServerProfile("demo","Estudio","100.72.10.11:8787",""))

@@ -293,6 +293,10 @@ Cada sesión admite una terminal a la vez, reservada al dispositivo que la abri�
 
 El botón del **teléfono** abre una llamada en el chat actual, también si Pi ya está trabajando. **No hay revisión antes de enviar**: habla en frases y deja una pausa de aproximadamente un segundo. Qwen interpreta la transcripción antes de enviar la petición al modelo elegido en ese chat sin tocar tu borrador. Durante un turno, toca **Redirigir ⇄** para alternar entre dar indicaciones ahora y ponerlas en cola. Las solicitudes de autorización se resuelven en pantalla, no por voz. La burbuja de la llamada muestra qué está activo: el micrófono, la transcripción local, Qwen, el modelo del chat o la voz de Pi.
 
+El **avatar de llamada** respira sobre el chat, que queda ligeramente sombreado pero se puede seguir desplazando y usando. El avatar se agranda con tu voz, pulsa con los mensajes nuevos y la lectura de Pi, y se reduce en silencio. Toca la **paleta** en la cabecera para elegir Órbita azul, Nube, Pi Bot, Brasa o **Solo chat** (sin avatar ni sombreado). Pulsa ✓ para aplicar la elección.
+
+Con **Importar GIF** puedes añadir hasta 12 GIF de hasta 8 MB y 1024 píxeles por lado. La galería y tu elección se guardan solo en el móvil. El GIF conserva su animación y reacciona igual que los avatares incluidos. Usa la papelera de la vista previa para eliminar una copia importada sin borrar el original. Si el selector de Android cubre la app, la llamada se cierra como siempre; para importar antes de llamar, ve a **Opciones de Pi → Dictado local → Avatar de llamada**.
+
 | Control | Efecto |
 | --- | --- |
 | «Pi, silencio» o botón de micrófono | Descarta el audio pendiente y deja de enviar mensajes al agente. Comprueba que aparezca **En silencio**. No retira mensajes ya enviados. |

@@ -52,6 +52,8 @@ El puente consulta `~/.config/pi-mobile/call/enabled` al arrancar. La presencia 
 | Di «Pi, silencio» y espera a ver **En silencio · Micrófono activo**. Di una frase inocua. | No se añade al chat ni al borrador. Pi puede seguir trabajando y la lectura sigue activa. |
 | Di «Pi, escucha» como frase independiente. Espera el cambio de indicador antes de volver a hablar. | Vuelven a admitirse peticiones. La orden de reactivación no se envía al chat. |
 | Di «Pi, deja de leer». | Se corta la lectura actual. Para desactivar también la siguiente, usa el altavoz. |
+| Abre la paleta y elige otro avatar. | Aparece sobre el chat sin cerrar la llamada, deja desplazarlo y cambia de tamaño al hablar. **Solo chat** retira el avatar y la sombra. |
+| Importa un GIF desde **Opciones de Pi → Dictado local → Avatar de llamada** antes de llamar. | Se reproduce en la vista previa y en la llamada al aplicarlo. La copia se queda en Android. |
 | Cuelga o sal de la app. | Se liberan el micrófono y la lectura. El trabajo en curso de Pi no se cancela. Para pararlo, usa el cuadrado. |
 
 **Para dejar de captar audio, cuelga.** En silencio el motor local del servidor sigue transcribiendo para reconocer la reactivación. La voz de otra persona también podría activar la llamada. El filtro no identifica al hablante y no garantiza que descarte toda conversación de fondo. Los comandos de autorización de extensiones requieren la pantalla.

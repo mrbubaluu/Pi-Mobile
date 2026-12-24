@@ -48,14 +48,17 @@ import kotlinx.coroutines.launch
 @Composable
 fun Conversation(vm:Chat) {
     val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val context = LocalContext.current
+    val avatars = remember(context.applicationContext) { CallAvatarLibrary(context.applicationContext) }
+    var editAvatar by rememberSaveable { mutableStateOf(false) }
     if (vm.dialog in listOf("provider","preference","oauth")) { ManageDialog(vm); return }
     if (vm.state.optBoolean("native")) { NativeScreen(vm); return }
     if (vm.sheet.isNotEmpty()) {
-        pages.SaveableStateProvider(vm.sheet) { Panel(vm) }
+        pages.SaveableStateProvider(vm.sheet) { Panel(vm) { editAvatar = true } }
+        if (editAvatar && vm.sheet == "settings") CallAvatarEditor(avatars, inCall = false) { editAvatar = false }
         vm.questions.firstOrNull()?.let { q -> key(q.str("id")) { Extension(vm,q) } }
         return
     }
-    val context = LocalContext.current
     var confirmCall by remember { mutableStateOf(false) }
     var callSession by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -95,9 +98,10 @@ fun Conversation(vm:Chat) {
             else if (vm.ready && !vm.busy) Welcome(vm)
             else CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp),strokeWidth=2.dp)
         }
+        if (call != null && !editAvatar) CallAvatarLayer(vm, call, avatars.selected, headerHeight, footerHeight, Modifier.matchParentSize())
         Column(Modifier.fillMaxWidth().onSizeChanged {headerHeight=with(density){it.height.toDp()}}
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-            if (call == null) Header(vm) else CallHeader(vm)
+            if (call == null) Header(vm) else CallHeader(vm) { editAvatar = true }
             if(vm.starting) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Ink,trackColor=Surface)
             if (!vm.ready) {
                 Row(Modifier.fillMaxWidth().background(Raised).clickable { vm.connect() }.padding(9.dp),
@@ -157,6 +161,7 @@ fun Conversation(vm:Chat) {
             }
         }
     }
+    if (editAvatar) CallAvatarEditor(avatars, inCall = call != null) { editAvatar = false }
     if (vm.dialog.isNotBlank()) Dialogs(vm)
     vm.questions.firstOrNull()?.let { q -> key(q.str("id")) { Extension(vm,q) } }
 }

@@ -64,7 +64,7 @@ private fun CompletionAlertSetting(vm:Chat) {
 }
 
 @Composable
-fun Panel(vm:Chat) {
+fun Panel(vm:Chat, editAvatar: () -> Unit) {
     val page=vm.sheet
     if(page=="workspace") { ProjectScreen(vm,vm.workspace);return }
     if(page=="newProject") { ProjectPickerScreen(vm);return }
@@ -165,7 +165,10 @@ fun Panel(vm:Chat) {
                             Group {
                                 Option(icons.MicNone,"Rápido","Parakeet v3 · Detección automática",!vm.precise) { vm.voiceQuality(false) }
                                 Option(icons.RecordVoiceOver,"Mayor precisión","Whisper Turbo · Español · Requiere más tiempo",vm.precise) { vm.voiceQuality(true) }
-                                if (vm.callAgentAvailable) Toggle("Mostrar botón de llamada",vm.showCallButton,vm::displayCallButton)
+                                if (vm.callAgentAvailable) {
+                                    Toggle("Mostrar botón de llamada",vm.showCallButton,vm::displayCallButton)
+                                    Option(icons.Palette,"Avatar de llamada","Elegir un avatar o importar un GIF",click=editAvatar)
+                                }
                             }
                         }
                         Section("Conversación")

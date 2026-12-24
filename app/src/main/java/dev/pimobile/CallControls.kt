@@ -32,7 +32,7 @@ fun CallConfirmation(vm: Chat, dismiss: () -> Unit, accept: () -> Unit) {
 }
 
 @Composable
-fun CallHeader(vm: Chat) {
+fun CallHeader(vm: Chat, editAvatar: () -> Unit) {
     var seconds by remember { mutableIntStateOf(0) }
     LaunchedEffect(vm.call) { while (true) { delay(1000); seconds++ } }
     Row(Modifier.fillMaxWidth().padding(12.dp).bubble().padding(horizontal=16.dp,vertical=9.dp),
@@ -43,6 +43,8 @@ fun CallHeader(vm: Chat) {
             Text(vm.model,color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
         Text("%d:%02d".format(seconds/60,seconds%60),color=Mint)
+        Spacer(Modifier.width(4.dp))
+        Action(icons.Palette, "Personalizar avatar", tint = Mint, click = editAvatar)
     }
 }
 
