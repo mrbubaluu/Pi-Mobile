@@ -1,12 +1,15 @@
 package dev.pimobile
 
 import android.app.Application
+import android.net.Uri
+import android.util.LruCache
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import okhttp3.*
 import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import javax.net.ssl.SSLException
@@ -46,6 +49,14 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     var pickServer by mutableStateOf(false)
     var voiceAvailable by mutableStateOf(true)
     var callAgentAvailable by mutableStateOf(false)
+    var chatImagesAvailable by mutableStateOf(false)
+        private set
+    val modelAcceptsImages get() = "image" in state.optJSONObject("model")?.strings("input").orEmpty()
+    internal var attachments by mutableStateOf(emptyList<DraftImage>())
+        private set
+    var preparingImages by mutableStateOf(false)
+        private set
+    private val savedAttachments = LruCache<String,List<DraftImage>>(6)
     var showCallButton by mutableStateOf(vault.prefs.getBoolean("showCallButton",true))
         private set
     fun displayCallButton(visible: Boolean) {
@@ -60,7 +71,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     val picker=ProjectPicker(this)
     var projectPaths by mutableStateOf(JSONObject())
     var projectPathsReady by mutableStateOf(false)
-    val canChangeServer get() = call == null && !recording && !transcribing && !sending && !starting && !saving
+    val canChangeServer get() = call == null && !recording && !transcribing && !sending && !starting && !saving && !preparingImages
     private var token = vault.read()
     private var socket: WebSocket? = null
     private var retry: Job? = null
@@ -191,7 +202,40 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         }
     }
 
-    fun restoreDraft(id:String,text:String) { drafts[id]=text }
+    internal fun restoreDraft(id:String,text:String,images:List<DraftImage>) {
+        drafts[id]=text
+        if (images.isNotEmpty()) savedAttachments.put(id,images)
+    }
+
+    internal fun attachImages(session:String, uris:List<Uri>) {
+        if (session.isBlank() || session != current || !ready || !chatImagesAvailable || !modelAcceptsImages ||
+            preparingImages || sending || call != null || state.optBoolean("native") || uris.isEmpty()) return
+        val room = MaxChatImages - attachments.size
+        if (room <= 0) return
+        val ws = socket
+        val resolver = getApplication<Application>().contentResolver
+        preparingImages = true
+        viewModelScope.launch {
+            try {
+                val images = withContext(Dispatchers.IO) {
+                    uris.take(room).mapNotNull { uri -> runCatching { prepareChatImage(resolver,uri) }.getOrNull() }
+                }
+                if (socket !== ws || !ready || current != session) return@launch
+                attachments = attachments + images
+                if (images.size < minOf(room, uris.size)) notice = "No se pudieron adjuntar todas las imágenes (máximo 24 MiB por archivo de origen)"
+                else if (uris.size > room) notice = "Puedes adjuntar hasta tres imágenes por mensaje"
+            } finally { preparingImages = false }
+        }
+    }
+    internal fun removeImage(image:DraftImage) {
+        if (!sending && !preparingImages) attachments = attachments - image
+    }
+    internal suspend fun loadImage(path:String):ChatImageResult {
+        val key = token ?: return ChatImageResult()
+        if (!privateImagePath.matches(path)) return ChatImageResult()
+        val request = Request.Builder().url("https://${server.host}$path").header("Authorization","Bearer $key").build()
+        return downloadChatImage(client,request)
+    }
 
     fun forget() {
         endCall()
@@ -226,6 +270,9 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         path = emptyList()
         models = emptyList()
         drafts.clear()
+        savedAttachments.evictAll()
+        attachments = emptyList()
+        chatImagesAvailable = false
         draft = ""
         sheet = ""
         dialog = ""
@@ -255,8 +302,18 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         send("open","project" to project,"id" to id)
     }
     fun submit() {
-        if (call != null || !ready || sending || draft.isBlank()) return
+        if (call != null || !ready || sending || preparingImages || (draft.isBlank() && attachments.isEmpty())) return
         val message = draft.trim()
+        if (attachments.isNotEmpty()) {
+            if (!chatImagesAvailable || !modelAcceptsImages) {
+                notice = "Selecciona un modelo que admita imágenes o quita los adjuntos"
+                return
+            }
+            if (message.startsWith("!") || message.startsWith("/")) {
+                notice = "Envía el comando y las imágenes por separado"
+                return
+            }
+        }
         if (message.startsWith("!")) { dialog = "shell"; return }
         if (message.startsWith("/")) {
             val cmd = message.substringBefore(" ")
@@ -312,7 +369,9 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         }
         pending = UUID.randomUUID().toString()
         sending = true
-        send("prompt","message" to message,"mode" to mode,"request" to pending)
+        val fields = arrayOf("message" to message, "mode" to mode, "request" to pending)
+        if (attachments.isEmpty()) send("prompt", *fields)
+        else send("prompt", *fields, "images" to JSONArray(attachments.map(DraftImage::rpcContent)))
     }
     fun pickFolder(location:String="~") {
         if(!canChangeServer) {
@@ -409,6 +468,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                 terminalFrames=msg.optBoolean("terminalFrames")
                 voiceAvailable=msg.optBoolean("voice",true)
                 callAgentAvailable=msg.optBoolean("callAgent")
+                chatImagesAvailable=msg.optBoolean("chatImages")
                 if (msg.has("token")) {
                     token = msg.str("token")
                     if (runCatching { vault.save(token!!) }.isFailure) {
@@ -457,6 +517,8 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                     if(project!=next.str("project")) workspace=ProjectBrowser(this)
                     drafts[current] = draft
                     draft = drafts[next.str("id")].orEmpty()
+                    if (attachments.isNotEmpty()) savedAttachments.put(current,attachments)
+                    attachments = savedAttachments.remove(next.str("id")).orEmpty()
                     stats = JSONObject()
                     branches = emptyList()
                     tree = emptyList()
@@ -517,7 +579,11 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                 call?.update(row, rows.getOrNull(i))
                 if (i < 0) rows.add(row) else rows[i] = row
             }
-            "prompt" -> if (msg.str("request") == pending) { sending = false; draft = "" }
+            "prompt" -> if (msg.str("request") == pending) {
+                sending = false
+                draft = ""
+                attachments = emptyList()
+            }
             "list" -> sessions = msg.objects("sessions")
             "get_available_models" -> models = msg.objects("models")
             "get_session_stats" -> stats = msg.getJSONObject("stats")

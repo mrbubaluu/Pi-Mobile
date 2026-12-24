@@ -18,7 +18,11 @@ export class Timeline {
   draft = '';
   blocks = new Map();
   shell = null;
-  constructor(onRow) { this.onRow = onRow; }
+  constructor(onRow, saveImage) { this.onRow = onRow; this.saveImage = saveImage; }
+  images(content) {
+    if (!this.saveImage || !Array.isArray(content)) return [];
+    return content.filter(b=>b.type === 'image').slice(0,4).map(this.saveImage).filter(Boolean);
+  }
   put(row) {
     const next = { ...this.rows.get(row.id), ...row };
     this.rows.set(row.id, next);
@@ -32,7 +36,7 @@ export class Timeline {
       id: 'tool:' + id, role:'tool', title:name || call?.name || 'Herramienta',
       args: clip(input ? JSON.stringify(input, null, 2) : this.rows.get('tool:' + id)?.args),
       text: clip(asText(result?.content) + (changes ? '\n' + changes : '')),
-      failed: !!failed, running
+      failed: !!failed, running, ...(running ? {} : {images:this.images(result?.content)})
     });
   }
   message(m, phase = 'end') {
@@ -49,7 +53,8 @@ export class Timeline {
       let text = asText(m.content);
       if (m.errorMessage) text += (text ? '\n' : '') + clip(m.errorMessage);
       if (m.stopReason === 'aborted' && !m.errorMessage) text += '\nInterrumpido';
-      if (text || thinking || this.rows.has(id)) this.put({ id, role, text, thinking, failed:m.stopReason === 'error', running:phase !== 'end' });
+      if (text || thinking || this.rows.has(id)) this.put({ id, role, text, thinking, failed:m.stopReason === 'error',
+        running:phase !== 'end', ...(phase === 'end' ? {images:this.images(blocks)} : {}) });
       if (phase === 'end') { this.draft = ''; this.blocks.clear(); }
     } else if (role === 'toolResult') {
       this.tool(m.toolCallId, m.toolName, null, m, m.isError, false);
@@ -58,7 +63,8 @@ export class Timeline {
         failed:m.exitCode !== 0 || !!m.cancelled, running:false });
       this.shell=null;
     } else if (role !== 'custom' || m.display) {
-      this.put({ id:String(++this.serial), role, text:asText(m.content ?? m.summary), title:m.customType });
+      this.put({ id:String(++this.serial), role, text:asText(m.content ?? m.summary), title:m.customType,
+        images:this.images(m.content) });
     }
   }
   startBash(command) {

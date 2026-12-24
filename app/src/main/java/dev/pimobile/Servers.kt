@@ -79,7 +79,8 @@ class Fleet(app:Application):AndroidViewModel(app) {
     private val store=app.getSharedPreferences("pi-servers",Context.MODE_PRIVATE)
     var profiles by mutableStateOf(loadProfiles(app))
         private set
-    private val drafts=mutableMapOf<String,Pair<String,String>>()
+    private data class ActiveDraft(val session:String,val text:String,val images:List<DraftImage>)
+    private val drafts=mutableMapOf<String,ActiveDraft>()
     private val selected=profiles.find {it.id==store.getString("active","")} ?: profiles.firstOrNull()
     var chat by mutableStateOf(selected?.let {Chat(app,it)})
         private set
@@ -103,12 +104,13 @@ class Fleet(app:Application):AndroidViewModel(app) {
             return
         }
         if(old!=null) {
-            if(old.current.isNotBlank() && old.draft.isNotBlank()) drafts[old.server.id]=old.current to old.draft
+            if(old.current.isNotBlank() && (old.draft.isNotBlank() || old.attachments.isNotEmpty()))
+                drafts[old.server.id]=ActiveDraft(old.current,old.draft,old.attachments)
             old.deactivate()
         }
         chat=next?.let {profile->
             Chat(getApplication(),profile).also {vm->
-                drafts.remove(profile.id)?.let {(id,text)->vm.restoreDraft(id,text)}
+                drafts.remove(profile.id)?.let {(id,text,images)->vm.restoreDraft(id,text,images)}
             }
         }
         persist()

@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +46,87 @@ class ChatTest {
                     if(vm.paired) Conversation(vm) else Pairing(vm)
                 }
             }
+        }
+    }
+
+    @Test fun imageDraftSendsVisualContentAndSurvivesRejection() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = Chat(context, ServerProfile("images","Estudio","100.72.10.11:8787",""))
+        val wire = collectWire(vm)
+        fun receive(data:JSONObject) {
+            Chat::class.java.getDeclaredMethod("receive",JSONObject::class.java).apply { isAccessible=true; invoke(vm,data) }
+        }
+        receive(JSONObject("""{"type":"welcome","projects":[],"chatImages":true}"""))
+        vm.sheet=""
+        vm.state=JSONObject("""{"project":"lab","id":"session","model":{"name":"Visión","input":["text","image"]}}""")
+        val uri = android.net.Uri.parse("content://example/image")
+        val png = java.io.ByteArrayOutputStream()
+        Bitmap.createBitmap(16,12,Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.CYAN)
+            compress(Bitmap.CompressFormat.PNG,100,png)
+            recycle()
+        }
+        org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { png.toByteArray().inputStream() }
+        check(prepareChatImage(context.contentResolver,uri).jpeg.isNotEmpty())
+        render(vm)
+        ui.onNodeWithContentDescription("Adjuntar imágenes").assertIsEnabled()
+        ui.runOnIdle { vm.attachImages("other",listOf(uri)); check(!vm.preparingImages) }
+        ui.runOnIdle { vm.attachImages("session",listOf(uri)); check(vm.preparingImages) }
+        ui.waitUntil(5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            !vm.preparingImages
+        }
+        ui.runOnIdle { check(vm.attachments.size == 1) { vm.notice } }
+        ui.onNodeWithContentDescription("Imagen adjunta").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Enviar").assertIsEnabled().performClick()
+        ui.runOnIdle {
+            val sent = wire.last()
+            check(sent.str("type")=="prompt" && sent.str("message").isEmpty())
+            val image = sent.objects("images").single()
+            check(image.str("type")=="image" && image.str("mimeType")=="image/jpeg" && image.str("data").startsWith("/9j/"))
+            receive(JSONObject().put("type","error").put("action","prompt").put("request",sent.str("request")))
+            check(!vm.sending && vm.attachments.size==1)
+        }
+        ui.onNodeWithContentDescription("Enviar").performClick()
+        ui.runOnIdle {
+            receive(JSONObject().put("type","prompt").put("request",wire.last().str("request")))
+            check(vm.attachments.isEmpty())
+        }
+    }
+
+    @Test fun imageLinksUseHttpsAndIgnoreCode() {
+        val renderer = io.noties.markwon.Markwon.create(ApplicationProvider.getApplicationContext())
+        val links = imageLinks(renderer.parse("""
+            ![Imagen](https://cdn.example/signed?key=123#fragment)
+            [Dibujo](https://images.example/dibujo.WEBP?version=2)
+            Discord: https://example.org/imagen.jpg.
+            ![No](http://insecure.example/file.png)
+            ![No](https://user:secret@credentials.example/file.png)
+            `https://code.example/file.png`
+            [Página](https://html.example/index.html)
+        """.trimIndent()))
+        check(links.map { it.url.toString() } == listOf(
+            "https://cdn.example/signed?key=123","https://images.example/dibujo.WEBP?version=2","https://example.org/imagen.jpg"
+        ))
+    }
+
+    @Test fun imageDownloadDecodesOnlySupportedResponses() {
+        val png = android.util.Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAEUlEQVR4nGMIaNhAEDGMKgIAIgWQAWA5IBkAAAAASUVORK5CYII=",
+            android.util.Base64.DEFAULT
+        )
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val kind = request.url.encodedPath
+            val mime = if (kind == "/html") "text/html" else "image/png"
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (kind == "/expired") 404 else 200).message("Test").body(png.toResponseBody(mime.toMediaType())).build()
+        }.build()
+        kotlinx.coroutines.runBlocking {
+            suspend fun get(path:String) = downloadChatImage(client,okhttp3.Request.Builder().url("https://example.test/$path").build())
+            check(get("image").bitmap?.width == 12)
+            check(get("expired").expired)
+            check(get("html").bitmap == null)
         }
     }
 

@@ -28,7 +28,11 @@ import org.json.JSONObject
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Brush
@@ -227,7 +231,14 @@ private fun Welcome(vm:Chat) {
 @Composable
 fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
     val focus = LocalFocusManager.current
-    val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
+    val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.preparingImages &&
+        !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
+    val hasMessage = vm.draft.isNotBlank() || vm.attachments.isNotEmpty()
+    var pickerSession by rememberSaveable { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MaxChatImages)) { uris ->
+        vm.attachImages(pickerSession,uris)
+        pickerSession = ""
+    }
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
         .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
         if (vm.recording) {
@@ -250,16 +261,41 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                     Text(if(vm.precise) "Whisper Turbo · Transcribiendo…" else "Parakeet · Transcribiendo…",color=Ink,modifier=Modifier.padding(start=10.dp))
                 }
             } else {
-                BasicTextField(
-                    value=vm.draft, onValueChange={if(it.length<=50000) vm.draft=it},
-                    modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=10.dp),
-                    readOnly=vm.sending, maxLines=6, cursorBrush=SolidColor(Mint),
-                    textStyle=TextStyle(color=Ink,fontSize=17.sp,lineHeight=23.sp),
-                    decorationBox={field ->
-                        if (vm.draft.isEmpty()) Text(if(vm.busy) "Añade una indicación…" else "Mensaje para Pi",color=Muted,fontSize=17.sp)
-                        field()
+                if (vm.attachments.isNotEmpty()) {
+                    Row(Modifier.padding(horizontal=10.dp,vertical=5.dp), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        vm.attachments.forEach { attachment -> key(attachment) {
+                            Box(Modifier.size(68.dp).clip(RoundedCornerShape(12.dp))) {
+                                Image(remember(attachment) { attachment.thumbnail.asImageBitmap() },"Imagen adjunta",
+                                    Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                                Box(Modifier.align(Alignment.TopEnd).background(Surface.copy(.88f),CircleShape)) {
+                                    Action(icons.Close,"Quitar imagen",enabled=!vm.sending && !vm.preparingImages) { vm.removeImage(attachment) }
+                                }
+                            }
+                        } }
                     }
-                )
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    BasicTextField(
+                        value=vm.draft, onValueChange={if(it.length<=50000) vm.draft=it},
+                        modifier=Modifier.weight(1f).padding(horizontal=14.dp,vertical=10.dp),
+                        readOnly=vm.sending, maxLines=6, cursorBrush=SolidColor(Mint),
+                        textStyle=TextStyle(color=Ink,fontSize=17.sp,lineHeight=23.sp),
+                        decorationBox={field ->
+                            if (vm.draft.isEmpty()) Text(if(vm.busy) "Añade una indicación…" else "Mensaje para Pi",color=Muted,fontSize=17.sp)
+                            field()
+                        }
+                    )
+                    if (vm.preparingImages) {
+                        CircularProgressIndicator(Modifier.padding(horizontal=13.dp).size(19.dp),strokeWidth=2.dp)
+                    } else if (vm.chatImagesAvailable) {
+                        val label = if (vm.modelAcceptsImages) "Adjuntar imágenes" else "El modelo activo no admite imágenes"
+                        Action(icons.Image,label,enabled=canSend && vm.modelAcceptsImages && vm.attachments.size < MaxChatImages) {
+                            focus.clearFocus()
+                            pickerSession = vm.current
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
@@ -287,8 +323,8 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                         Icon(icons.Stop,"Interrumpir")
                     }
                 }
-                if (!vm.busy || vm.draft.isNotBlank()) {
-                    FilledIconButton(onClick={focus.clearFocus(); vm.submit()},enabled=canSend && vm.draft.isNotBlank(),
+                if (!vm.busy || hasMessage) {
+                    FilledIconButton(onClick={focus.clearFocus(); vm.submit()},enabled=canSend && hasMessage,
                         colors=IconButtonDefaults.filledIconButtonColors(disabledContainerColor=Raised,disabledContentColor=Muted)) {
                         Icon(icons.ArrowUpward,"Enviar")
                     }

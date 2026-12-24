@@ -6,6 +6,7 @@ import { inspectGit } from './git.mjs';
 import { inspectFiles } from './files.mjs';
 import { once } from 'node:events';
 import { Timeline, asText, clip } from './timeline.mjs';
+import { promptImages } from './images.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -30,13 +31,14 @@ export class Session {
   changed = Date.now();
   state = {};
   dirty = new Map();
-  constructor(config, project, id, registry, onCompletion) {
+  constructor(config, project, id, registry, onCompletion, saveImage) {
     this.config = config;
     this.project = project;
     this.id = id;
     this.registry = registry;
     this.onCompletion = onCompletion;
-    this.timeline = new Timeline(row => this.update(row));
+    this.saveImage = saveImage;
+    this.timeline = new Timeline(row => this.update(row), saveImage);
     this.ready = this.startRpc();
   }
   async startRpc() {
@@ -145,7 +147,7 @@ export class Session {
     this.dirty.clear();
     this.timeline = new Timeline(row => {
       if (!this.first && row.role === 'user') this.first = row.text.slice(0,100);
-    });
+    }, this.saveImage);
     for (const m of messages) this.timeline.message(m);
     this.timeline.onRow = row => this.update(row);
   }
@@ -262,11 +264,15 @@ export class Session {
       }
       case 'older': reply(this.timeline.page(req.before)); return;
       case 'prompt': {
-        const message = string(req.message);
+        if (this.sending) throw Error('Espera a que termine el envío anterior');
+        const images = promptImages(req.images);
+        const message = images.length && req.message === '' ? '' : string(req.message);
+        if (images.length && !s.model?.input?.includes('image')) throw Error('El modelo activo no admite imágenes');
+        if (images.length && /^[!/]/.test(message.trimStart())) throw Error('Envía el comando y las imágenes por separado');
         const streamingBehavior = select(req.mode, ['steer','followUp']);
         this.sending = true;
         try {
-          await call({message, streamingBehavior});
+          await call({message, streamingBehavior, ...(images.length ? {images} : {})});
           reply({request:req.request});
         } finally { this.sending = false; }
         break;

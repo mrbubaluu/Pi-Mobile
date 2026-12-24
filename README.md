@@ -26,6 +26,14 @@ El menú **+** y **Opciones de Pi** dan acceso al explorador, Git y las dos term
 
 Los mensajes se desplazan por detrás de la cabecera y del cuadro de escritura flotante. Toca la flecha hacia abajo para volver al último mensaje. Si escribes varias líneas, la flecha y el espacio al final del chat se ajustan a la altura del borrador.
 
+### Imágenes en el chat
+
+- Toca **Adjuntar imágenes** en el cuadro de escritura y elige hasta tres fotos o capturas. Puedes quitarlas antes de enviar o mandarlas sin texto. La app reduce cada imagen a un máximo de 1600 píxeles por lado y la convierte a JPEG (hasta 800 KiB). El modelo activo debe admitir imágenes: Pi las envía como contenido visual a la API del proveedor, no como enlaces. Las imágenes enviadas pueden quedar en el historial de Pi. Si retiras mensajes de la cola para recuperarlos en el borrador, Pi solo devuelve el texto.
+- Para una imagen con URL, pídele a Pi que la devuelva como `![Descripción](https://ejemplo.com/imagen.png)`. El chat también reconoce enlaces HTTPS directos a JPG, PNG, WebP o GIF. Toca **Ver imagen de…** para cargar la vista previa: el móvil se conecta a ese sitio solo al tocar y no le envía el token de Pi Mobile. La caducidad de estos enlaces depende del sitio de origen.
+- Para ver una imagen que Pi haya creado en el servidor, pídele que abra el archivo con la herramienta `read`. La imagen aparece en el chat sin publicarla en Internet. Las vistas previas de adjuntos y herramientas se sirven por el mismo puente TLS de Tailscale y requieren un móvil vinculado. Los enlaces privados caducan a los **5 minutos** (o antes si se llena la caché o se reinicia el puente); esto no borra el archivo ni el historial de Pi.
+
+Para habilitar los adjuntos, actualiza tanto la APK como el puente.
+
 ### Arquitectura
 
 ```text
@@ -354,6 +362,8 @@ systemctl --user disable --now pi-mobile.service
 2. Guarda una copia privada de la configuración y de la firma. Aplica la nueva versión del código al directorio del proyecto. Si has recibido otro bundle, puedes comparar el contenido con `git fetch /ruta/Pi-Mobile.bundle main` y `git log --oneline HEAD..FETCH_HEAD` antes de integrar con `git merge --ff-only FETCH_HEAD`.
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
+
+Pi Mobile 0.8.0 añade [imágenes en el chat](#imágenes-en-el-chat). Actualiza tanto la APK como el puente.
 
 Pi Mobile 0.7.1 corrige los enlaces del chat y el seguimiento de mensajes, añade el indicador de llamada y permite recibir notificaciones de turnos terminados. Actualiza la APK con la misma firma. Para los avisos, actualiza también el puente con el instalador, conservando tus opciones de voz.
 

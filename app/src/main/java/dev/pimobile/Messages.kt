@@ -68,11 +68,12 @@ fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
             contentPadding=PaddingValues(start=18.dp,end=18.dp,top=headerHeight+16.dp,bottom=footerHeight+14.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
             items(vm.rows.asReversed(),key={it.str("id")}) { row ->
+                val images: @Composable () -> Unit = { PrivateChatImages(vm,row.strings("images")) }
                 when(row.str("role")) {
-                    "user" -> UserRow(row.str("text"))
-                    "tool" -> ToolRow(row)
-                    "assistant" -> AssistantRow(row, renderer,vm.state.optBoolean("hideThinking"))
-                    else -> SelectableProse(row.str("text"),Muted,14.sp,20.sp)
+                    "user" -> UserRow(row.str("text"), images)
+                    "tool" -> ToolRow(row, images)
+                    "assistant" -> AssistantRow(row, renderer,vm.state.optBoolean("hideThinking"),images)
+                    else -> Column { SelectableProse(row.str("text"),Muted,14.sp,20.sp); images() }
                 }
             }
             if (vm.more) item {
@@ -90,12 +91,13 @@ fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
 }
 
 @Composable
-fun UserRow(text:String) {
+fun UserRow(text:String, images:@Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-        Box(Modifier.fillMaxWidth(.87f).wrapContentWidth(Alignment.End)
+        Column(Modifier.fillMaxWidth(.87f).wrapContentWidth(Alignment.End)
             .background(Color(0xFF252525),RoundedCornerShape(22.dp,22.dp,5.dp,22.dp))
             .padding(horizontal=16.dp,vertical=12.dp)) {
-            SelectableProse(text,Ink,16.sp,23.sp)
+            if (text.isNotBlank()) SelectableProse(text,Ink,16.sp,23.sp)
+            images()
         }
     }
 }
@@ -108,7 +110,7 @@ fun CopyText(text:String) {
 }
 
 @Composable
-fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean) {
+fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean,images:@Composable () -> Unit = {}) {
     val text = row.str("text")
     val thinking = if (hideThinking) "" else row.str("thinking")
     val streaming = row.optBoolean("running")
@@ -133,7 +135,11 @@ fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean) {
             if (streaming || row.optBoolean("failed")) {
                 SelectableProse(text,if(row.optBoolean("failed")) Red else Ink,16.sp,24.sp)
             } else {
-                val parts=remember(text,renderer){messageParts(renderer,text)}
+                val (parts,links)=remember(text,renderer){
+                    val document=renderer.parse(text)
+                    val links=imageLinks(document)
+                    messageParts(renderer,document) to links
+                }
                 Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     parts.forEach {part->
                         when(part) {
@@ -150,14 +156,16 @@ fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean) {
                             is MessagePart.Snippet->SharedBlock(part.label,part.text,part.quote)
                         }
                     }
+                    ExternalChatImages(links)
                 }
             }
         }
+        images()
     }
 }
 
 @Composable
-fun ToolRow(row:JSONObject) {
+fun ToolRow(row:JSONObject,images:@Composable () -> Unit = {}) {
     val running = row.optBoolean("running")
     val failed = row.optBoolean("failed")
     val title = row.str("title")
@@ -197,6 +205,7 @@ fun ToolRow(row:JSONObject) {
             if (args.isNotBlank()) CodeBlock("Entrada",args,Muted)
             CodeBlock(if(failed) "Error" else "Salida",output.ifBlank { if(running) "Ejecutando…" else "Sin salida" },if(failed) Red else Ink)
         }
+        if ((row.optJSONArray("images")?.length() ?: 0) > 0) Column(Modifier.padding(horizontal=12.dp)) { images() }
     }
 }
 
@@ -221,7 +230,9 @@ internal sealed interface MessagePart {
 
 // Use the existing Markdown parser, including its handling of nested, indented,
 // longer or tilde fences. Copy the literal, never the fence or its language tag.
-internal fun messageParts(renderer:Markwon,text:String):List<MessagePart> {
+internal fun messageParts(renderer:Markwon,text:String) = messageParts(renderer,renderer.parse(text))
+
+private fun messageParts(renderer:Markwon,document:Node):List<MessagePart> {
     val result=mutableListOf<MessagePart>()
     var prose=Document()
     fun flush() {
@@ -244,7 +255,7 @@ internal fun messageParts(renderer:Markwon,text:String):List<MessagePart> {
         flush()
         result.add(MessagePart.Snippet(label,body.removeSuffix("\n")))
     }
-    var node:Node?=renderer.parse(text).firstChild
+    var node:Node?=document.firstChild
     while(node!=null) {
         val next=node.next
         val only=node.firstChild?.takeIf {it.next==null}

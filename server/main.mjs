@@ -12,6 +12,7 @@ import { CallAgent } from './call-agent.mjs';
 import { admin, adminActions, detachAdmin } from './admin.mjs';
 import { projectDirectory } from './projects.mjs';
 import { CompletionLog } from './completions.mjs';
+import { ImagePreviews, imagePath } from './images.mjs';
 
 const home = process.env.PI_MOBILE_HOME || join(homedir(), '.config/pi-mobile');
 const access = new Access(home);
@@ -45,15 +46,25 @@ if (config.host !== '127.0.0.1' && !networkInterfaces().tailscale0?.some(a=>a.ad
   throw Error('Se requiere una dirección local de tailscale0');
 }
 const sessions = new Map();
+const previews = new ImagePreviews();
 const completions = new CompletionLog(join(home, 'completions.json'));
 const server = createServer({cert:file('cert.pem'), key:file('private.key'), minVersion:'TLSv1.2'}, (req,res)=>{
   const match = /^\/v1\/completions\?after=([a-f0-9-]{36}:[0-9]{1,16})$/.exec(req.url);
-  if (req.method !== 'GET' || !match) { res.writeHead(404).end(); return; }
+  const image = imagePath.exec(req.url);
+  res.setHeader('Cache-Control','no-store');
+  if (req.method !== 'GET' || (!match && !image)) { res.writeHead(404).end(); return; }
   const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
   try {
     if (!token || !access.authenticate({token})) { res.writeHead(401).end(); return; }
+    if (image) {
+      const preview = previews.get(image[1]);
+      if (!preview) { res.writeHead(404).end(); return; }
+      res.writeHead(200, {'Content-Type':preview.mime, 'Content-Length':preview.bytes.length,
+        'X-Content-Type-Options':'nosniff'}).end(preview.bytes);
+      return;
+    }
     const result = JSON.stringify(completions.since(match[1]));
-    res.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'}).end(result);
+    res.writeHead(200, {'Content-Type':'application/json'}).end(result);
   } catch {
     res.writeHead(500).end();
   }
@@ -95,7 +106,7 @@ async function open(ws, {project,id}) {
       session = new Session(config, project, id, sessions, (summary,result)=>{
         completions.append(summary,result);
         for (const client of wss.clients) if (client.authenticated) client.deliver({type:'completions_changed',cursor:completions.cursor});
-      });
+      }, block=>previews.save(block));
       sessions.set(id,session);
     }
     await session.ready;
@@ -129,7 +140,7 @@ wss.on('connection', ws => {
   ws.on('message', async (raw,binary)=>{
     let msg;
     try {
-      if (!binary && raw.length < 256000) msg = JSON.parse(raw.toString());
+      if (!binary && (raw.length < 256000 || ws.authenticated)) msg = JSON.parse(raw.toString());
       if (!ws.authenticated) {
         const auth = msg?.type === 'auth' && access.authenticate(msg);
         if (!auth) return ws.close(4003,'Credenciales no válidas');
@@ -137,7 +148,7 @@ wss.on('connection', ws => {
         ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
         clearTimeout(timer);
         ws.deliver({type:'welcome', ...auth, ...projectList(),completionCursor:completions.cursor,
-          terminalFrames:true,voice:!!config.python,callAgent:!!callAgent?.available});
+          terminalFrames:true,chatImages:true,voice:!!config.python,callAgent:!!callAgent?.available});
         return;
       }
       if (binary) {
@@ -148,6 +159,8 @@ wss.on('connection', ws => {
         if (ws.session===target) ws.deliver({type:'transcript',text});
         return;
       }
+      if (!msg || typeof msg.type !== 'string' || (raw.length >= 256000 && msg.type !== 'prompt'))
+        throw Error('Mensaje no válido o demasiado grande');
       if(msg.type==='voice_mode') {ws.precise=msg.precise===true;return;}
       if(msg.type==='project_dir') {
         if(ws.browsing) throw Error('Espera a que termine la operación de carpetas.');
@@ -190,6 +203,7 @@ wss.on('connection', ws => {
 });
 setInterval(()=>{
   completions.prune();
+  previews.prune();
   for (const ws of wss.clients) {
     if (!ws.alive) ws.terminate();
     else { ws.alive = false; ws.ping(); }

@@ -28,7 +28,7 @@ private fun isWebLink(url: String): Boolean {
     return parsed.username.isEmpty() && parsed.password.isEmpty() && !Uri.parse(url).host.isNullOrEmpty()
 }
 
-private fun webLinks(text: CharSequence, add: (String, Int, Int) -> Unit) {
+internal fun webLinks(text: CharSequence, add: (String, Int, Int) -> Unit) {
     val opening = "([{"
     val closing = ")]}"
     val balances = IntArray(opening.length)

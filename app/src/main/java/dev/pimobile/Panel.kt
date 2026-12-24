@@ -207,7 +207,7 @@ fun Panel(vm:Chat) {
                                 vm.send("set_follow_up_mode","mode" to if(it) "all" else "one-at-a-time")
                             }
                         }
-                        if(s.strings("queued").isNotEmpty()) Option(icons.Undo,"Recuperar en el borrador","Retira los mensajes pendientes de la cola"){vm.send("clear_queue")}
+                        if(s.strings("queued").isNotEmpty()) Option(icons.Undo,"Recuperar en el borrador","Retira los mensajes pendientes: solo se recupera el texto"){vm.send("clear_queue")}
                         Section("Pendientes · "+s.strings("queued").size)
                     }
                     items(s.strings("queued")) {Text(it,Modifier.padding(14.dp),color=Ink)}

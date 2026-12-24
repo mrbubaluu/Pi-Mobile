@@ -64,10 +64,15 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   mkdirSync(projects.lab);
   mkdirSync(agentDir);
   writeFileSync(join(projects.lab,'example.txt'),'móvil');
+  const image = {type:'image',mimeType:'image/png',
+    data:'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAEUlEQVR4nGMIaNhAEDGMKgIAIgWQAWA5IBkAAAAASUVORK5CYII='};
+  const providerImages = [];
   const model = createServer(async (req,res)=>{
     let body = '';
     for await (const chunk of req) body+=chunk;
     const messages = JSON.parse(body).messages;
+    providerImages.push(...messages.filter(m=>m.role==='user' && Array.isArray(m.content))
+      .flatMap(m=>m.content.filter(c=>c.type==='image_url').map(c=>c.image_url.url)));
     res.writeHead(200,{'Content-Type':'text/event-stream'});
     const delta = (delta,finish_reason=null)=>res.write('data: '+JSON.stringify({
       model:'fixture',object:'chat.completion.chunk',id:'local',created:Math.floor(Date.now()/1000),
@@ -89,7 +94,7 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   model.listen(0,'127.0.0.1');
   await once(model,'listening');
   t.after(()=>model.close());
-  const provider = {baseUrl:'http://127.0.0.1:'+model.address().port+'/v1',api:'openai-completions',apiKey:'local',models:[{id:'fixture'}]};
+  const provider = {baseUrl:'http://127.0.0.1:'+model.address().port+'/v1',api:'openai-completions',apiKey:'local',models:[{id:'fixture',input:['text','image']}]};
   writeFileSync(join(agentDir,'models.json'),JSON.stringify({providers:{fixture:provider}}));
   const port = 28000+Math.floor(Math.random()*20000);
   const config = {projects,agentDir,pi:'pi',args:['--provider','fixture','--model','fixture','--no-context-files','--no-extensions'],host:'127.0.0.1',port};
@@ -128,7 +133,8 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws=await connect();
   const code = new Access(dir).issue();
   ws.sendMsg('auth',{code});
-  const {token,completionCursor}=await ws.next('welcome');
+  const {token,completionCursor,chatImages}=await ws.next('welcome');
+  assert.equal(chatImages,true);
   const getCompletions=(cursor,token)=>new Promise((resolve,reject)=>{
     get(`https://127.0.0.1:${port}/v1/completions?after=${cursor}`,{
       ca:readFileSync(join(dir,'cert.pem')), headers:token ? {Authorization:`Bearer ${token}`} : {}
@@ -172,9 +178,28 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   assert.deepEqual((await ws.next('workspace')).result.repos,[]);
   ws.sendMsg('workspace',{session,op:'read',path:'../config.json'});
   assert.equal((await ws.next('error')).action,'workspace');
-  ws.sendMsg('prompt',{session,mode:'steer',message:'Read the sample\u2028file',request:'1'});
+  ws.sendMsg('prompt',{session,mode:'steer',message:'Read the sample\u2028file',request:'invalid',images:[{...image,data:'invalid'}]});
+  assert.equal((await ws.next('error')).request,'invalid');
+  ws.send(JSON.stringify({type:'prompt',session,mode:'steer',message:'Read the sample\u2028file',request:'1',images:[image]}).padEnd(300000));
   await ws.next('prompt');
-  await ws.next('patch',e=>e.rows.some(r=>r.role==='tool' && r.text==='móvil'));
+  const imagePatch = await ws.next('patch',e=>e.rows.some(r=>r.role==='user' && r.images?.length));
+  const rowWithImage = imagePatch.rows.find(r=>r.role==='user' && r.images?.length);
+  const readSample = r=>r.role==='tool' && r.text==='móvil';
+  if (!imagePatch.rows.some(readSample)) await ws.next('patch',e=>e.rows.some(readSample));
+  const getImage = (token) => new Promise((resolve,reject)=>{
+    get(`https://127.0.0.1:${port}${rowWithImage.images[0]}`,{
+      ca:readFileSync(join(dir,'cert.pem')), headers:token ? {Authorization:`Bearer ${token}`} : {}
+    }, async res=>{
+      const chunks = [];
+      for await (const chunk of res) chunks.push(chunk);
+      resolve({status:res.statusCode, headers:res.headers, bytes:Buffer.concat(chunks)});
+    }).on('error',reject);
+  });
+  assert.equal((await getImage()).status,401);
+  const preview = await getImage(token);
+  assert.equal(preview.status,200);
+  assert.equal(preview.headers['cache-control'],'no-store');
+  assert.ok(providerImages.includes(`data:${preview.headers['content-type']};base64,${preview.bytes.toString('base64')}`));
   await ws.next('state',e=>e.state.stats?.toolCalls>=1);
   await ws.next('patch',e=>e.rows.some(r=>r.text==='Listo' && r.running));
   ws.sendMsg('prompt',{session,mode:'followUp',message:'Continue',request:'2'});
