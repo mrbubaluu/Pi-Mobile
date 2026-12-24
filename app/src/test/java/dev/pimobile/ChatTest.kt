@@ -698,14 +698,54 @@ class ChatTest {
         check(anchor.fetchSemanticsNode().boundsInRoot==before)
         down.assertIsDisplayed().performClick()
         down.assertDoesNotExist()
-        val replyBottom=ui.onNodeWithText(longReply).fetchSemanticsNode().boundsInRoot.bottom
+        fun replyBottom(expected:String)=ui.runOnIdle {
+            val view=chatTexts().single { it.text.startsWith("Línea de la respuesta") }
+            check(view.text.endsWith(expected))
+            val location=IntArray(2)
+            view.getLocationOnScreen(location)
+            location[1]+view.height
+        }
+        val bottom=replyBottom("respuesta 40")
         val extended="$longReply\nContinúa la respuesta"
         ui.runOnIdle { vm.rows[vm.rows.lastIndex]=updateReply(extended) }
-        check(ui.onNodeWithText(extended).fetchSemanticsNode().boundsInRoot.bottom==replyBottom)
+        ui.mainClock.advanceTimeBy(200)
+        check(replyBottom("Continúa la respuesta")==bottom)
         down.assertDoesNotExist()
         ui.runOnIdle { vm.rows.add(message(32)) }
         ui.onNodeWithText("Mensaje 32").assertIsDisplayed()
         down.assertDoesNotExist()
+    }
+
+    private fun chatTexts():List<android.widget.TextView> {
+        fun views(root:android.view.View):Sequence<android.widget.TextView> = sequence {
+            if(root is android.widget.TextView) yield(root)
+            if(root is android.view.ViewGroup) for(i in 0 until root.childCount) yieldAll(views(root.getChildAt(i)))
+        }
+        return views(ui.activity.window.decorView).toList()
+    }
+
+    @Test fun chatFormatsMarkdownBeforeReplyEnds() {
+        val vm=Chat(ApplicationProvider.getApplicationContext())
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"project":"lab","id":"markdown"}""")
+        fun reply(text:String,running:Boolean=true)=JSONObject().put("id","reply").put("role","assistant")
+            .put("running",running).put("text",text)
+        vm.rows.add(reply("## Estado\n\n**Escuchando"))
+        render(vm)
+        ui.runOnIdle {
+            check(chatTexts().any { it.text.startsWith("Estado") })
+            vm.rows[0]=reply("## Estado\n\n**Escuchando**\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```text\nSTT → Pi")
+        }
+        ui.mainClock.advanceTimeBy(200)
+        ui.onNodeWithText("STT → Pi").assertExists()
+        ui.runOnIdle {
+            val text=chatTexts().single { it.text.startsWith("Estado") }.text as android.text.Spanned
+            check(text.contains("Escuchando") && !text.contains("**"))
+            check(text.getSpans(0,text.length,io.noties.markwon.ext.tables.TableRowSpan::class.java).size==2)
+            vm.rows[0]=reply("**Listo**",false)
+        }
+        ui.runOnIdle { check(chatTexts().any { it.text.toString()=="Listo" }) }
     }
 
     @Test fun chatLinksOpenOnTapButNotOnLongPressOrDrag() {
@@ -719,11 +759,7 @@ class ChatTest {
             .put("text","[Descargar](https://example.org/real.apk) y seguir leyendo."))
         render(vm)
         ui.runOnIdle {
-            fun views(root:android.view.View):Sequence<android.widget.TextView> = sequence {
-                if(root is android.widget.TextView) yield(root)
-                if(root is android.view.ViewGroup) for(i in 0 until root.childCount) yieldAll(views(root.getChildAt(i)))
-            }
-            val texts=views(ui.activity.window.decorView).toList()
+            val texts=chatTexts()
             val reply=texts.single {it.text.startsWith("Descargar")}
             val plain=texts.single {it.text.startsWith("Prueba")}
             val activity=org.robolectric.Shadows.shadowOf(ui.activity)

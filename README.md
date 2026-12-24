@@ -216,7 +216,7 @@ En **+ → Explorador de archivos**, `/ide` o `/files`, pulsa las flechas para e
   <img src="docs/capturas/subscription.png" width="30%" alt="Ejemplo de cuotas de cinco horas y semanal">
 </p>
 
-- **Respuestas de Pi.** Al terminar la respuesta, los bloques de código, texto delimitado y citas tienen su propio botón **Copiar**. Se copia el contenido del bloque, sin los delimitadores Markdown ni la explicación. El icono en la cabecera de la respuesta copia el mensaje completo. El texto normal se puede seleccionar con una pulsación larga para copiarlo. Toca un enlace Markdown o una URL `http://` o `https://` en texto plano para abrirlo.
+- **Respuestas de Pi.** El chat interpreta Markdown, incluidas las tablas, mientras Pi escribe. El formato puede cambiar al completarse un enlace, una tabla o una marca de énfasis. Los bloques de código, texto delimitado y citas tienen su propio botón **Copiar**. Se copia el contenido del bloque, sin los delimitadores Markdown ni la explicación. El icono en la cabecera de la respuesta copia el mensaje completo. El texto normal se puede seleccionar con una pulsación larga para copiarlo. Toca un enlace Markdown o una URL `http://` o `https://` en texto plano para abrirlo.
 - **Fragmentos.** Toca el icono de selección de un bloque o la acción **Seleccionar texto** en el visor de archivos y diffs. Arrastra los extremos sobre el fragmento y toca **Copiar selección**. La opción **Copiar todo** sigue disponible.
 - **Bash y Pi interactivo.** Mantén pulsada una palabra para seleccionarla o pulsa el icono de copia de la cabecera. La vista congela el contenido visible para que puedas ajustar la selección aunque sigan llegando datos. La copia une las líneas que continuaban por falta de ancho y conserva los saltos reales. Evita copiar credenciales al portapapeles.
 
@@ -244,7 +244,7 @@ El puente solicita los datos de cuota a direcciones fijas del proveedor usando l
 | Nombre del modelo | Seleccionar entre los modelos de Pi y ajustar el razonamiento si el proveedor lo permite. |
 | Menú | Buscar por nombre o proyecto, reanudar una sesión de Pi o empezar otra en una carpeta configurada. |
 | Avisos de chat terminado | Si se activan, Android avisa cuando Pi acaba un turno en otro chat o mientras la app no está visible. El aviso muestra un extracto de la respuesta y abre la conversación. |
-| Tarjetas del chat | Ver texto incremental, Markdown al terminar, razonamiento que Pi exponga, argumentos, cambios, salida parcial, errores y resultado. Abrir enlaces y copiar respuestas y salidas. Al final del chat se siguen los mensajes nuevos; al subir para leer el historial, la vista se queda donde está. |
+| Tarjetas del chat | Ver Markdown mientras Pi escribe, razonamiento que Pi exponga, argumentos, cambios, salida parcial, errores y resultado. Abrir enlaces y copiar respuestas y salidas. Al final del chat se siguen los mensajes nuevos; al subir para leer el historial, la vista se queda donde está. |
 | Cuadrado de parada | Interrumpir el turno, el reintento o el comando en ejecución. |
 | Redirigir o poner en cola | Cambiar el rumbo durante el turno o esperar a que el agente termine. Las colas se pueden entregar juntas o mensaje a mensaje. |
 | Terminal en la cabecera | Entrar en la TUI de Pi o abrir Bash en la carpeta del proyecto. |
@@ -370,6 +370,8 @@ systemctl --user disable --now pi-mobile.service
 2. Guarda una copia privada de la configuración y de la firma. Aplica la nueva versión del código al directorio del proyecto. Si has recibido otro bundle, puedes comparar el contenido con `git fetch /ruta/Pi-Mobile.bundle main` y `git log --oneline HEAD..FETCH_HEAD` antes de integrar con `git merge --ff-only FETCH_HEAD`.
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
+
+Pi Mobile 0.8.5 renderiza Markdown, incluidas las tablas, mientras Pi escribe la respuesta. Solo requiere actualizar la APK.
 
 Pi Mobile 0.8.4 suaviza la sombra radial del nombre del modelo en la cabecera del chat. Solo requiere actualizar la APK.
 

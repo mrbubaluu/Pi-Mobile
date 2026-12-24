@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import io.noties.markwon.Markwon
+import io.noties.markwon.ext.tables.TablePlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import kotlinx.coroutines.launch
 import org.commonmark.node.BlockQuote
@@ -60,7 +61,10 @@ fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
     }
     val ctx = LocalContext.current
     val renderer = remember(ctx) {
-        Markwon.builder(ctx).usePlugin(StrikethroughPlugin.create()).build()
+        Markwon.builder(ctx)
+            .usePlugin(StrikethroughPlugin.create())
+            .usePlugin(TablePlugin.create(ctx))
+            .build()
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(),state=list,reverseLayout=true,
@@ -108,6 +112,20 @@ fun CopyText(text:String) {
         .clickable {clipboard.setText(AnnotatedString(text))}.padding(7.dp).size(17.dp))
 }
 
+// Sample the latest patch without waiting for a pause in a continuous stream.
+@Composable
+private fun streamingMarkdown(text:String):String {
+    val latest by rememberUpdatedState(text)
+    var visible by remember { mutableStateOf(text) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { latest }.collect {
+            visible=it
+            delay(150)
+        }
+    }
+    return visible
+}
+
 @Composable
 fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean,images:@Composable () -> Unit = {}) {
     val text = row.str("text")
@@ -131,12 +149,13 @@ fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean,images:@Co
         if (expanded) SelectableProse(thinking,Muted,14.sp,20.sp,Modifier.padding(vertical=9.dp))
         if (text.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
-            if (streaming || row.optBoolean("failed")) {
-                SelectableProse(text,if(row.optBoolean("failed")) Red else Ink,16.sp,24.sp)
+            if (row.optBoolean("failed")) {
+                SelectableProse(text,Red,16.sp,24.sp)
             } else {
-                val (parts,links)=remember(text,renderer){
-                    val document=renderer.parse(text)
-                    val links=imageLinks(document)
+                val markdown=if(streaming) streamingMarkdown(text) else text
+                val (parts,links)=remember(markdown,renderer,streaming){
+                    val document=renderer.parse(markdown)
+                    val links=if(streaming) emptyList() else imageLinks(document)
                     messageParts(renderer,document) to links
                 }
                 Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
