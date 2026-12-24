@@ -1,5 +1,10 @@
 package dev.pimobile
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -15,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -34,6 +40,28 @@ private val titles = mapOf(
     "queue" to "Cola de mensajes", "fork" to "Crear una rama", "tree" to "Árbol de sesión",
     "usage" to "Uso y créditos", "providers" to "Proveedores", "preferences" to "Ajustes de Pi", "native" to "Modo nativo"
 )
+
+@Composable
+private fun CompletionAlertSetting(vm:Chat) {
+    val context=LocalContext.current
+    var denied by remember { mutableStateOf(false) }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        denied=!allowed
+        if(allowed) vm.changeCompletionAlerts(true)
+    }
+    if(vm.completionAlertsAvailable || vm.completionAlerts) {
+        Toggle("Avisar cuando termine un chat",vm.completionAlerts) { enabled ->
+            denied=false
+            if(enabled && Build.VERSION.SDK_INT>=33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else vm.changeCompletionAlerts(enabled)
+        }
+        if(denied) Text("Permite las notificaciones en los ajustes de Android.",color=Muted,fontSize=13.sp,
+            modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp))
+    } else Text("Actualiza el puente para recibir avisos de chats terminados.",color=Muted,fontSize=13.sp,
+        modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp))
+}
 
 @Composable
 fun Panel(vm:Chat) {
@@ -142,6 +170,7 @@ fun Panel(vm:Chat) {
                         }
                         Section("Conversación")
                         Group {
+                            CompletionAlertSetting(vm)
                             Option(icons.DriveFileRenameOutline,"Cambiar nombre"){choose("name")}
                             Option(icons.Insights,"Uso y coste"){vm.show("stats")}
                             Option(icons.AccountTree,"Árbol de sesión","Ver el historial de Pi"){vm.show("tree")}

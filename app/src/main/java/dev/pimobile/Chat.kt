@@ -22,6 +22,27 @@ fun JSONObject.strings(key:String) = optJSONArray(key).let { a ->
 class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : AndroidViewModel(app) {
     private val vault = Vault(app,server.id)
     private val client by lazy { pinnedClient(server.cert) }
+    private var latestCompletionCursor by mutableStateOf("")
+    val completionAlertsAvailable get() = CompletionNotifications.validCursor(latestCompletionCursor)
+    var completionAlerts by mutableStateOf(vault.prefs.getBoolean(CompletionNotifications.PREF,false))
+        private set
+    private var completedChatTarget:Pair<String,String>?=null
+    fun changeCompletionAlerts(enabled:Boolean) {
+        if (enabled && !completionAlertsAvailable) return
+        CompletionNotifications.enable(vault,latestCompletionCursor.takeIf {enabled})
+        completionAlerts=enabled
+        CompletionNotifications.schedule(getApplication())
+        if(enabled) refreshCompletions()
+    }
+    private fun refreshCompletions() {
+        if (completionAlerts && server.cert.isNotBlank()) viewModelScope.launch {
+            CompletionNotifications.refresh(getApplication(),server,client)
+        }
+    }
+    internal fun openCompleted(project:String, id:String) {
+        if (ready && current==id) { sheet=""; pickServer=false; return }
+        if (ready) open(project,id) else if (paired) completedChatTarget=project to id
+    }
     var pickServer by mutableStateOf(false)
     var voiceAvailable by mutableStateOf(true)
     var callAgentAvailable by mutableStateOf(false)
@@ -179,6 +200,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         socket?.close(1000,null)
         socket = null
         vault.clear()
+        completionAlerts=false
+        latestCompletionCursor=""
+        completedChatTarget=null
+        CompletionNotifications.schedule(getApplication())
         picker.disconnect()
         projects=emptyList()
         projectPaths=JSONObject()
@@ -393,6 +418,8 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                     }
                 }
                 paired = true
+                latestCompletionCursor=msg.str("completionCursor")
+                if(completionAlertsAvailable) refreshCompletions()
                 updateProjects(msg)
                 if(projects.isEmpty()) {
                     ready=true
@@ -401,9 +428,17 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                     pickFolder()
                     return
                 }
+                completedChatTarget?.let {(project,id)->
+                    completedChatTarget=null
+                    if(project in projects) { open(project,id); return }
+                }
                 val last = vault.prefs.getString("project","")
                 val p = projects.firstOrNull { it == last } ?: projects.first()
                 open(p,if (p == last) vault.prefs.getString("session","").orEmpty() else "")
+            }
+            "completions_changed" -> {
+                latestCompletionCursor=msg.str("cursor")
+                refreshCompletions()
             }
             "missing" -> open(msg.str("project"))
             "projects" -> updateProjects(msg)
@@ -438,6 +473,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                 loadingOlder = false
                 connection = "En línea"
                 delayMs = 1000
+                completedChatTarget?.let {(project,id)->
+                    completedChatTarget=null
+                    if(project in projects && current!=id) open(project,id)
+                }
             }
             "older" -> {
                 rows.addAll(0,msg.objects("rows"))

@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import android.content.Intent
 import android.os.Bundle
 import androidx.compose.ui.text.style.TextAlign
 
@@ -66,8 +67,11 @@ val PiColors=darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private val fleet: Fleet by viewModels()
+    private val visibleChat: () -> Chat? = {fleet.chat}
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        CompletionNotifications.schedule(this)
+        if(savedInstanceState==null) openCompleted(intent)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.BLACK))
         setContent {
@@ -83,8 +87,25 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openCompleted(intent)
+    }
+    private fun openCompleted(intent:Intent) {
+        if(intent.action!=CompletionNotifications.ACTION_OPEN) return
+        val uri=intent.data ?: return
+        val parts=uri.pathSegments
+        if(uri.scheme=="pimobile" && uri.authority=="completed" && parts.size==3 &&
+            parts[2].matches(Regex("[a-f0-9-]{36}"))) fleet.openCompleted(parts[0],parts[1],parts[2])
+    }
+    override fun onStart() {
+        super.onStart()
+        CompletionNotifications.visibleChat=visibleChat
+    }
     override fun onStop() {
         super.onStop()
+        if(CompletionNotifications.visibleChat===visibleChat) CompletionNotifications.visibleChat=null
         if (!isChangingConfigurations) fleet.chat?.let {
             it.endCall()
             it.stopRecording(false)

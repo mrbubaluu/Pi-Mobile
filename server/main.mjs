@@ -11,6 +11,7 @@ import { transcribe, warmVoice, stopVoice } from './voice.mjs';
 import { CallAgent } from './call-agent.mjs';
 import { admin, adminActions, detachAdmin } from './admin.mjs';
 import { projectDirectory } from './projects.mjs';
+import { CompletionLog } from './completions.mjs';
 
 const home = process.env.PI_MOBILE_HOME || join(homedir(), '.config/pi-mobile');
 const access = new Access(home);
@@ -44,8 +45,19 @@ if (config.host !== '127.0.0.1' && !networkInterfaces().tailscale0?.some(a=>a.ad
   throw Error('Se requiere una dirección local de tailscale0');
 }
 const sessions = new Map();
-const server = createServer({cert:file('cert.pem'), key:file('private.key'), minVersion:'TLSv1.2'},
-  (_,res)=>{ res.writeHead(404); res.end(); });
+const completions = new CompletionLog(join(home, 'completions.json'));
+const server = createServer({cert:file('cert.pem'), key:file('private.key'), minVersion:'TLSv1.2'}, (req,res)=>{
+  const match = /^\/v1\/completions\?after=([a-f0-9-]{36}:[0-9]{1,16})$/.exec(req.url);
+  if (req.method !== 'GET' || !match) { res.writeHead(404).end(); return; }
+  const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+  try {
+    if (!token || !access.authenticate({token})) { res.writeHead(401).end(); return; }
+    const result = JSON.stringify(completions.since(match[1]));
+    res.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'}).end(result);
+  } catch {
+    res.writeHead(500).end();
+  }
+});
 const wss = new WebSocketServer({noServer:true, maxPayload:3840000, perMessageDeflate:false});
 const projectList=()=>({projects:Object.keys(config.projects),projectPaths:config.projects});
 server.on('upgrade', (req,socket,head) => {
@@ -80,7 +92,10 @@ async function open(ws, {project,id}) {
         sessions.delete(idle.id);
         idle.rpc.close();
       }
-      session = new Session(config, project, id, sessions);
+      session = new Session(config, project, id, sessions, (summary,result)=>{
+        completions.append(summary,result);
+        for (const client of wss.clients) if (client.authenticated) client.deliver({type:'completions_changed',cursor:completions.cursor});
+      });
       sessions.set(id,session);
     }
     await session.ready;
@@ -121,7 +136,8 @@ wss.on('connection', ws => {
         ws.authenticated = true;
         ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
         clearTimeout(timer);
-        ws.deliver({type:'welcome', ...auth, ...projectList(),terminalFrames:true,voice:!!config.python,callAgent:!!callAgent?.available});
+        ws.deliver({type:'welcome', ...auth, ...projectList(),completionCursor:completions.cursor,
+          terminalFrames:true,voice:!!config.python,callAgent:!!callAgent?.available});
         return;
       }
       if (binary) {
@@ -173,6 +189,7 @@ wss.on('connection', ws => {
   });
 });
 setInterval(()=>{
+  completions.prune();
   for (const ws of wss.clients) {
     if (!ws.alive) ws.terminate();
     else { ws.alive = false; ws.ping(); }

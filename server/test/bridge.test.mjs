@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { get } from 'node:https';
 import { setTimeout as wait } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { Access } from '../auth.mjs';
@@ -127,7 +128,17 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws=await connect();
   const code = new Access(dir).issue();
   ws.sendMsg('auth',{code});
-  const {token}=await ws.next('welcome');
+  const {token,completionCursor}=await ws.next('welcome');
+  const getCompletions=(cursor,token)=>new Promise((resolve,reject)=>{
+    get(`https://127.0.0.1:${port}/v1/completions?after=${cursor}`,{
+      ca:readFileSync(join(dir,'cert.pem')), headers:token ? {Authorization:`Bearer ${token}`} : {}
+    }, async res=>{
+      let body='';
+      for await (const chunk of res) body+=chunk;
+      resolve({status:res.statusCode, data:body ? JSON.parse(body) : null});
+    }).on('error',reject);
+  });
+  assert.equal((await getCompletions(completionCursor)).status,401);
   ws.sendMsg('open',{project:'../outside'});
   await ws.next('error');
   ws.sendMsg('open',{project:'lab'});
@@ -152,7 +163,6 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   assert.equal(site.project,'Sitio');
   second.sendMsg('workspace',{session:site.id,op:'list'});
   assert.deepEqual((await second.next('workspace')).result.items,[]);
-  second.close();
   ws.sendMsg('workspace',{session,op:'read',path:'example.txt',request:'editor-1'});
   const file=await ws.next('workspace');
   assert.equal(file.request,'editor-1');
@@ -177,12 +187,20 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
     client.sendMsg('open',{project:'lab',id:session});
     return client;
   }
-  await wait(1400);
+  const signal=await second.next('completions_changed');
+  second.close();
   ws=await resume();
   const snapshot = await ws.next('snapshot');
   assert.ok(snapshot.rows.some(x=>x.text==='Listo en Pi'));
   assert.ok(snapshot.rows.some(x=>x.text==='Continue'));
   assert.deepEqual(snapshot.state.levels,['off']);
+  const {data:finished}=await getCompletions(completionCursor,token);
+  assert.equal(finished.cursor,signal.cursor);
+  assert.equal(finished.items.length,1);
+  assert.equal(finished.items[0].id,session);
+  assert.equal(finished.items[0].text,'Listo en Pi');
+  assert.equal(finished.items[0].status,'done');
+  assert.deepEqual((await getCompletions(finished.cursor,token)).data.items,[]);
   ws.sendMsg('provider_usage',{session});
   const usage=await ws.next('provider_usage');
   assert.equal(usage.provider,'fixture');
@@ -195,6 +213,7 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   child.kill();
   await once(child,'close');
   await start();
+  assert.deepEqual((await getCompletions(completionCursor,token)).data,finished);
   const afterRestart=await connect();
   afterRestart.sendMsg('auth',{token});
   assert.equal((await afterRestart.next('welcome')).projectPaths.Sitio,join(dir,'Mi sitio'));

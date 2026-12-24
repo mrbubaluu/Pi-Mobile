@@ -63,20 +63,21 @@ data class ServerProfile(val id:String,val name:String,val host:String,val cert:
     }
 }
 
+internal fun loadProfiles(context:Context):List<ServerProfile> {
+    val saved=context.getSharedPreferences("pi-servers",Context.MODE_PRIVATE).getString("profiles",null)
+        ?: return listOfNotNull(ServerProfile.initial.takeIf {it.cert.isNotBlank()})
+    val data=JSONArray(saved)
+    return List(data.length()) {i->
+        val o=data.getJSONObject(i)
+        ServerProfile(o.str("id"),o.str("name"),o.str("host"),o.str("cert"))
+    }
+}
+
 // One live Chat per selected server. Replacing it also discards its pending
 // callbacks, OAuth flow and terminal frames. The original Vault keeps its name.
 class Fleet(app:Application):AndroidViewModel(app) {
     private val store=app.getSharedPreferences("pi-servers",Context.MODE_PRIVATE)
-    private fun load():List<ServerProfile> {
-        val saved=store.getString("profiles",null)
-            ?: return listOfNotNull(ServerProfile.initial.takeIf {it.cert.isNotBlank()})
-        val data=JSONArray(saved)
-        return List(data.length()) {i->
-            val o=data.getJSONObject(i)
-            ServerProfile(o.str("id"),o.str("name"),o.str("host"),o.str("cert"))
-        }
-    }
-    var profiles by mutableStateOf(load())
+    var profiles by mutableStateOf(loadProfiles(app))
         private set
     private val drafts=mutableMapOf<String,Pair<String,String>>()
     private val selected=profiles.find {it.id==store.getString("active","")} ?: profiles.firstOrNull()
@@ -117,6 +118,16 @@ class Fleet(app:Application):AndroidViewModel(app) {
         if(chat?.server?.id==profile.id) select(profiles.firstOrNull()) else persist()
         drafts.remove(profile.id)
         Vault(getApplication(),profile.id).clear()
+        CompletionNotifications.schedule(getApplication())
+    }
+    internal fun openCompleted(profileId:String,project:String,session:String) {
+        val profile=profiles.find {it.id==profileId} ?: return
+        if (chat?.server?.id!=profileId && chat?.canChangeServer==false) {
+            chat?.notice="Termina la llamada o el envío para cambiar de servidor"
+            return
+        }
+        select(profile)
+        chat?.openCompleted(project,session)
     }
     override fun onCleared() {chat?.deactivate()}
 }

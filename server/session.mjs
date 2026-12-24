@@ -30,11 +30,12 @@ export class Session {
   changed = Date.now();
   state = {};
   dirty = new Map();
-  constructor(config, project, id, registry) {
+  constructor(config, project, id, registry, onCompletion) {
     this.config = config;
     this.project = project;
     this.id = id;
     this.registry = registry;
+    this.onCompletion = onCompletion;
     this.timeline = new Timeline(row => this.update(row));
     this.ready = this.startRpc();
   }
@@ -180,10 +181,25 @@ export class Session {
     const s = this.state;
     this.timeline.event(e);
     switch (e.type) {
-      case 'agent_start': s.streaming = true; break;
-      case 'agent_end': this.flush(); return;
+      case 'agent_start':
+        if (!s.streaming) this.finalReply = null;
+        s.streaming = true;
+        break;
+      case 'agent_end':
+        if (!e.parentToolCallId) this.finalReply = e.messages?.findLast(m => m.role === 'assistant');
+        this.flush(); return;
       case 'message_end': case 'turn_end': this.scheduleStats(); return;
-      case 'agent_settled': s.streaming=false; s.retry=null; this.flush(); this.scheduleStats(); break;
+      case 'agent_settled': {
+        const completed = !e.parentToolCallId && (s.streaming || s.retry);
+        s.streaming=false; s.retry=null; this.flush(); this.scheduleStats();
+        if (completed) {
+          const msg = this.finalReply;
+          const status = e.aborted ? 'aborted' : msg?.stopReason === 'error' ? 'error' : 'done';
+          this.finalReply = null;
+          this.onCompletion?.(this.summary(), {status, text:asText(msg?.content) || msg?.errorMessage});
+        }
+        break;
+      }
       case 'session_info_changed': s.name=e.name;break;
       case 'thinking_level_changed': s.level=e.level;break;
       case 'summarization_retry_scheduled': s.retry='Reintento de resumen '+e.attempt+'/'+e.maxAttempts;break;
