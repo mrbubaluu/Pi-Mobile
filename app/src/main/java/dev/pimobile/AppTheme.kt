@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 
@@ -34,6 +35,7 @@ private val LightPiColors = lightColorScheme(
 val Bg: Color @Composable get() = MaterialTheme.colorScheme.background
 val Surface: Color @Composable get() = MaterialTheme.colorScheme.surface
 val Raised: Color @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+// Historical names for the accent: menta is the default, not a fixed color.
 val Mint: Color @Composable get() = MaterialTheme.colorScheme.secondary
 val DarkMint: Color @Composable get() = MaterialTheme.colorScheme.secondaryContainer
 val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
@@ -54,30 +56,34 @@ internal enum class ThemeMode(val label: String) {
     }
 }
 
-internal enum class HintColor(val label: String, private val light: Long = 0, private val dark: Long = 0) {
-    Default("Predeterminado"), Mint("Menta", 0xFF006548, 0xFF87F0C3), Blue("Azul", 0xFF155B91, 0xFF9DCFFF),
-    Lilac("Lila", 0xFF694298, 0xFFD8B8FF), Amber("Ámbar", 0xFF805000, 0xFFFFCF85);
+internal enum class AccentColor(val label: String, private val light: Color, private val dark: Color) {
+    Mint("Turquesa · Predeterminado", LightPiColors.secondary, PiColors.secondary),
+    Blue("Azul", Color(0xFF155B91), Color(0xFF9DCFFF)),
+    Lilac("Lila", Color(0xFF694298), Color(0xFFD8B8FF)),
+    Amber("Ámbar", Color(0xFF805000), Color(0xFFFFCF85));
 
-    fun resolve(darkTheme: Boolean): Color = when(this) {
-        Default -> if(darkTheme) PiColors.onSurfaceVariant else LightPiColors.onSurfaceVariant
-        else -> Color(if(darkTheme) dark else light)
-    }
+    fun resolve(darkTheme: Boolean): Color = if(darkTheme) dark else light
 }
 
 internal class AppThemeSettings(context: Context) {
     private val prefs = context.getSharedPreferences("app-theme", Context.MODE_PRIVATE)
     var mode by mutableStateOf(ThemeMode.entries.find { it.name == prefs.getString("mode", null) } ?: ThemeMode.System)
         private set
-    var hint by mutableStateOf(HintColor.entries.find { it.name == prefs.getString("hint", null) } ?: HintColor.Default)
+    var accent by mutableStateOf(readAccent())
         private set
+
+    private fun readAccent(): AccentColor {
+        val saved = prefs.getString("accent", null) ?: prefs.getString("hint", null)
+        return AccentColor.entries.firstOrNull { it.name == saved } ?: AccentColor.Mint
+    }
 
     fun selectMode(value: ThemeMode) {
         mode = value
         prefs.edit().putString("mode", value.name).apply()
     }
-    fun selectHint(value: HintColor) {
-        hint = value
-        prefs.edit().putString("hint", value.name).apply()
+    fun selectAccent(value: AccentColor) {
+        accent = value
+        prefs.edit().putString("accent", value.name).remove("hint").apply()
     }
 }
 
@@ -92,8 +98,14 @@ internal fun rememberAppThemeSettings(): AppThemeSettings {
 @Composable
 internal fun PiTheme(dark: Boolean, settings: AppThemeSettings, content: @Composable () -> Unit) {
     val base = if(dark) PiColors else LightPiColors
-    val hint = settings.hint
-    val scheme = remember(base, hint) { base.copy(onSurfaceVariant = hint.resolve(dark)) }
+    val accent = settings.accent
+    val scheme = remember(base, accent) {
+        if (accent == AccentColor.Mint) base else {
+            val tone = accent.resolve(dark)
+            base.copy(secondary = tone, onSecondaryContainer = tone,
+                secondaryContainer = tone.copy(alpha = if (dark) .16f else .14f).compositeOver(base.surface))
+        }
+    }
     CompositionLocalProvider(LocalAppThemeSettings provides settings) {
         MaterialTheme(colorScheme=scheme, content=content)
     }
@@ -113,11 +125,12 @@ internal fun ThemeOptions(editAvatar: () -> Unit) {
             Option(icon,mode.label,selected=settings.mode==mode) { settings.selectMode(mode) }
         }
     }
-    Section("Color del texto de ayuda")
+    Section("Color de acento")
     Group {
-        HintColor.entries.forEach { hint ->
-            Option(icons.Palette,hint.label,selected=settings.hint==hint,tone=hint.resolve(!IsLightPi)) {
-                settings.selectHint(hint)
+        val dark = !IsLightPi
+        AccentColor.entries.forEach { accent ->
+            Option(icons.Palette,accent.label,selected=settings.accent==accent,tone=accent.resolve(dark)) {
+                settings.selectAccent(accent)
             }
         }
     }

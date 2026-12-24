@@ -302,14 +302,8 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                     )
                     if (vm.preparingImages) {
                         CircularProgressIndicator(Modifier.padding(horizontal=13.dp).size(19.dp),strokeWidth=2.dp)
-                    }
-                }
-                if (vm.draft.isEmpty() && vm.chatImagesAvailable) {
-                    OutlinedButton(onClick=pickImages,enabled=canAttach,
-                        modifier=Modifier.padding(horizontal=8.dp).fillMaxWidth()) {
-                        Icon(icons.Image,null,modifier=Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(imageLabel)
+                    } else if (vm.draft.isEmpty() && vm.chatImagesAvailable) {
+                        Action(icons.Image,imageLabel,enabled=canAttach,click=pickImages)
                     }
                 }
             }

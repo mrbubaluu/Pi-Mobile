@@ -16,7 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -33,10 +34,15 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import android.content.Intent
@@ -116,7 +122,24 @@ fun Brand(size:Int = 62) {
             drawCircle(lavender,3.5.dp.toPx(),Offset(r*1.63f,r*1.28f))
             drawCircle(mint.copy(.75f),2.dp.toPx(),Offset(r*1.42f,r*.19f))
         }
-        Image(painterResource(R.drawable.icon),contentDescription="Pi",modifier=Modifier.size(size.dp))
+        PiMark(Modifier.size(size.dp), "Pi")
+    }
+}
+
+private val piGlyph by lazy {
+    PathParser().parsePathString("M21,39Q25,30 36,30H73 M40,31L36,55Q35,63 29,68 M61,31L56,56Q54,70 68,65").toPath()
+}
+
+/** In-app mark follows the accent; the Android launcher icon keeps its original colors. */
+@Composable
+internal fun PiMark(modifier: Modifier, description: String? = null) {
+    val accent = Mint
+    val glyph = if (accent == PiColors.secondary) Color(0xFF102D25) else MaterialTheme.colorScheme.onSecondary
+    Canvas(if (description == null) modifier else modifier.semantics { contentDescription = description }) {
+        scale(size.width / 96f, size.height / 96f, Offset.Zero) {
+            drawRoundRect(accent, Offset(1f, 1f), Size(94f, 94f), CornerRadius(25f))
+            drawPath(piGlyph, glyph, style = Stroke(8.5f, cap = StrokeCap.Round))
+        }
     }
 }
 

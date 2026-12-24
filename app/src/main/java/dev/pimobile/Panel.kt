@@ -145,7 +145,7 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
                             Option(icons.Dns,"Servidores",vm.server.name+" · "+vm.server.host){vm.pickServer=true}
                             Option(icons.Terminal,"Modo nativo","Pi o Bash en "+vm.project,tone=Mint){vm.show("native")}
                             ProjectLinks(vm)
-                            Option(icons.Palette,"Tema","Apariencia, color de ayuda y avatar de llamada"){vm.show("theme")}
+                            Option(icons.Palette,"Tema","Apariencia, color de acento y avatar de llamada"){vm.show("theme")}
                         }
                         Section("Agente")
                         Group {

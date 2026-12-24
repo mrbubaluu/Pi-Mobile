@@ -26,9 +26,9 @@ private val codeToken=Regex("""//.*|#.*|"(?:\\.|[^"\\])*+"|'(?:\\.|[^'\\])*+'|\b
 private data class SourceColors(
     val ink:Color,val muted:Color,val mint:Color,val mintFill:Color,val red:Color,val light:Boolean
 ) {
-    val blue=HintColor.Blue.resolve(!light)
-    val gold=HintColor.Amber.resolve(!light)
-    val violet=HintColor.Lilac.resolve(!light)
+    val blue=if(light) Color(0xFF155B91) else Color(0xFF9DCFFF)
+    val gold=if(light) Color(0xFF805000) else Color(0xFFFFCF85)
+    val violet=if(light) Color(0xFF694298) else Color(0xFFD8B8FF)
     val blueFill=if(light) Color(0xFFE4EFFA) else Color(0xFF11202D)
     val redFill=if(light) Color(0xFFFFE4E2) else Color(0xFF351B1C)
 }

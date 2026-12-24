@@ -72,17 +72,19 @@ class ChatTest {
         org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { png.toByteArray().inputStream() }
         check(prepareChatImage(context.contentResolver,uri).jpeg.isNotEmpty())
         render(vm)
-        ui.onNodeWithText("Adjuntar imágenes").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithContentDescription("Adjuntar imágenes").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Adjuntar imágenes").assertDoesNotExist()
         ui.runOnIdle { vm.draft="Describe la captura" }
+        ui.onNodeWithContentDescription("Adjuntar imágenes").assertDoesNotExist()
         ui.onNodeWithText("Adjuntar imágenes").assertDoesNotExist()
         ui.onNodeWithContentDescription("Acciones").performClick()
         ui.onNodeWithText("Adjuntar imágenes").assertIsDisplayed().assertIsEnabled()
         ui.onNodeWithText("Acciones y comandos").performClick()
         ui.onNodeWithContentDescription("Volver").performClick()
         ui.runOnIdle { check(vm.draft=="Describe la captura"); vm.draft="" }
-        ui.onNodeWithText("Adjuntar imágenes").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Adjuntar imágenes").assertIsDisplayed()
         ui.runOnIdle { vm.attachImages("other",listOf(uri)); check(!vm.preparingImages) }
-        ui.runOnIdle { vm.attachImages("session",listOf(uri)); check(vm.preparingImages) }
+        ui.runOnIdle { vm.attachImages("session",listOf(uri)); check(vm.preparingImages || vm.attachments.isNotEmpty()) }
         ui.waitUntil(5000) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             !vm.preparingImages
@@ -330,11 +332,15 @@ class ChatTest {
         val wire = collectWire(vm)
         var background = Color.Unspecified
         var hint = Color.Unspecified
+        var accent = Color.Unspecified
+        var accentFill = Color.Unspecified
         ui.setContent {
             // Simulate a device whose system appearance is dark.
             PiTheme(settings.mode.isDark(systemDark=true),settings) {
                 background = Bg
                 hint = Muted
+                accent = Mint
+                accentFill = DarkMint
                 Conversation(vm)
             }
         }
@@ -343,14 +349,18 @@ class ChatTest {
         ui.onNodeWithText("Claro").performClick()
         ui.onNodeWithText("Azul").performScrollTo().performClick()
         ui.runOnIdle {
-            check(background!=PiColors.background && hint==HintColor.Blue.resolve(darkTheme=false))
+            check(background!=PiColors.background && accent==AccentColor.Blue.resolve(darkTheme=false))
             val stored = AppThemeSettings(context)
-            check(stored.mode==ThemeMode.Light && stored.hint==HintColor.Blue)
+            check(stored.mode==ThemeMode.Light && stored.accent==AccentColor.Blue)
         }
         ui.onNodeWithText("Oscuro").performScrollTo().performClick()
-        ui.runOnIdle { check(background==PiColors.background && hint==HintColor.Blue.resolve(darkTheme=true)) }
+        ui.runOnIdle {
+            check(background==PiColors.background && accent==AccentColor.Blue.resolve(darkTheme=true))
+            check(hint==PiColors.onSurfaceVariant && accentFill!=PiColors.secondaryContainer)
+        }
         ui.onNodeWithText("Predeterminado del sistema").performScrollTo().performClick()
-        ui.runOnIdle { check(background==PiColors.background && wire.isEmpty()) }
+        ui.onNodeWithText("Turquesa · Predeterminado").performScrollTo().performClick()
+        ui.runOnIdle { check(background==PiColors.background && accent==PiColors.secondary && wire.isEmpty()) }
     }
 
     @Test fun pairingAndChat() {

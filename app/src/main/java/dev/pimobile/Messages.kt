@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -117,7 +116,7 @@ fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean,images:@Co
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.icon),"Pi",Modifier.size(24.dp))
+            PiMark(Modifier.size(24.dp), "Pi")
             Text("Pi",fontSize=15.sp,color=Ink,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=9.dp))
             if (thinking.isNotBlank()) {
                 Row(Modifier.clip(CircleShape).clickable { expanded = !expanded }.padding(5.dp),

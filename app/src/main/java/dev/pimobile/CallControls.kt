@@ -1,7 +1,6 @@
 package dev.pimobile
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -13,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +64,7 @@ fun CallPresence(vm: Chat, call: VoiceCall) {
             verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.size(36.dp),contentAlignment=Alignment.Center) {
                 Box(Modifier.size((25+11*call.level).dp).background(color.copy(.22f),CircleShape))
-                Image(painterResource(R.drawable.icon),null,Modifier.size(24.dp))
+                PiMark(Modifier.size(24.dp))
                 Box(Modifier.align(Alignment.BottomEnd).size(9.dp).border(1.dp,Surface,CircleShape)
                     .background(color,CircleShape))
             }
