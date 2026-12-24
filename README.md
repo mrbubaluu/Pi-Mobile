@@ -1,17 +1,183 @@
-# Pi Mobile 0.3.0
+# Pi Mobile
 
-Cliente Android en castellano para controlar [Pi Coding Agent](https://docs.earendil.com/pi/latest/cli-integration) en un servidor personal. La interfaz está escrita en Kotlin y Jetpack Compose. El puente usa Node.js, WebSocket sobre TLS y el [protocolo RPC de Pi](https://docs.earendil.com/pi/latest/rpc-commands). Probado con Pi 0.80.3 y Node 22.23.1.
+**0.4.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
 
-## Actualizar desde la versión anterior
+Controla Pi en tus servidores desde un chat de Android. Puedes dictar en español, seguir herramientas mientras se ejecutan, revisar el código y los cambios de Git, consultar el consumo del proveedor o abrir una terminal real. Una misma APK admite varios servidores de Tailscale y cada servidor puede autorizar varios móviles por separado.
 
-Instala la APK encima de la existente sin desinstalar. Se mantienen el certificado, la firma y la vinculación. La terminal de la versión 0.3 necesita el puente actualizado. El servidor mantiene la compatibilidad con el cliente anterior. Actualiza el servicio primero si estás instalando el proyecto por tu cuenta.
+<p>
+  <img src="docs/capturas/chat.png" width="23%" alt="Chat de Pi Mobile">
+  <img src="docs/capturas/git.png" width="23%" alt="Índice y cambios en Git">
+  <img src="docs/capturas/code.png" width="23%" alt="Visor de código">
+  <img src="docs/capturas/usage.png" width="23%" alt="Saldo de ejemplo del proveedor">
+</p>
 
-## Primer uso en este servidor
+[Primer uso](#primer-uso) · [Segundo servidor](#instalar-en-otro-servidor) · [Dispositivos](#servidores-y-dispositivos) · [Git](#git) · [Explorador](#explorador-de-archivos) · [Créditos](#uso-y-créditos) · [Terminal](#modo-nativo) · [Dictado](#dictado-local) · [Compilar](#compilar-la-apk) · [Diagnóstico](#diagnóstico)
 
-1. Activa Tailscale en Android 8 o posterior. Instala `out/Pi-Mobile.apk` desde una fuente de confianza. Puedes comprobar su SHA-256 en `out/SHA256SUMS`.
-2. En la terminal del servidor, ejecuta `~/.local/bin/pi-mobile pair`. Introduce los ocho dígitos en la app. Cada código sustituye al anterior, dura diez minutos y admite cinco intentos.
-3. Pulsa **Vincular dispositivo**. Se abrirá un chat en el primer proyecto configurado, actualmente **workbench**. El icono de menú abre las conversaciones y el selector de carpetas. Pi conserva los mensajes en su formato de sesión habitual.
-4. Prueba «Dime en qué carpeta estás y qué archivos hay. No cambies nada». Pulsa las tarjetas de herramientas para desplegar argumentos y salida. Al pulsar el micrófono, Android solicita permiso. El botón de verificación envía la grabación al servidor para transcribirla. Revisa el borrador y toca la flecha para enviarlo a Pi.
+## Primer uso
+
+1. Activa Tailscale en el móvil y en el servidor. Instala `out/Pi-Mobile.apk` desde una fuente de confianza. Si vienes de 0.3.0, instala la actualización encima de la versión anterior para conservar la vinculación. La firma de la APK debe ser la misma.
+2. Si el servidor ya está en el selector, selecciónalo. Para uno nuevo sigue [la instalación](#instalar-en-otro-servidor). Elige **Cambiar o añadir servidor** en la pantalla de vinculación o **Opciones de Pi → Servidores** desde el chat.
+3. En el servidor ejecuta `~/.local/bin/pi-mobile pair`. Escribe el código de ocho dígitos en Android y pulsa **Vincular dispositivo**. Si ya tenías una sesión válida, entrarás directamente.
+4. Escoge un proyecto desde **Conversaciones → Cambiar proyecto**. Prueba «Dime en qué carpeta estás y qué archivos hay. No cambies nada». Toca cada herramienta para ver argumentos y resultados.
+5. Con el micrófono, graba hasta dos minutos. Al confirmar la grabación aparecerá el texto transcrito en el borrador. Revísalo y envíalo con la flecha.
+
+El menú **+** y **Opciones de Pi** dan acceso al explorador, Git y las dos terminales. Los atajos `/git`, `/ide`, `/files` y `/usage` abren las pantallas del móvil sin consumir una petición de inferencia.
+
+### Arquitectura
+
+```text
+Android (Kotlin y Jetpack Compose)
+  │  WebSocket con TLS y certificado fijado · Tailscale · TCP 8787
+  ▼
+Puente Node.js de cada servidor Linux
+  ├─ Pi RPC → conversación, herramientas y sesiones de Pi
+  ├─ Pi SDK → proveedores, autenticación y preferencias
+  ├─ Consultas de cuota → proveedor activo, a petición del usuario
+  ├─ node-pty y xterm → Pi interactivo o Bash
+  ├─ Git y sistema de archivos → proyecto abierto
+  └─ Python opcional → Parakeet y Whisper en CPU
+```
+
+El móvil se conecta al puente de un servidor a la vez. Cada servidor conserva sus proyectos, sus credenciales de Pi y el historial de sus sesiones. El chat y las terminales funcionan sin una conexión SSH abierta.
+
+## Instalar en otro servidor
+
+### 1. Preparar el equipo
+
+Utiliza Linux con systemd de usuario y una cuenta normal. Instala [Tailscale](https://tailscale.com/download/linux), incorpora el equipo a tu red y permite desde tus móviles el puerto TCP 8787 de ese servidor. Mantén el puerto sin publicar en Internet. El instalador usa la IPv4 de `tailscale0`. El perfil de Android admite direcciones de `100.64.0.0/10`.
+
+Necesitas Git, Bash, Node.js 22.19 o posterior, npm, OpenSSL, Python 3, make, g++ y las cabeceras de Node para compilar `node-pty`. Para el dictado instala además `python3-venv` y curl. En Debian o Ubuntu puedes preparar los paquetes del sistema así, con Node.js y npm ya instalados y actualizados.
+
+```bash
+sudo apt install git openssl ca-certificates build-essential python3 python3-venv curl
+node --version
+npm --version
+tailscale ip -4
+systemctl --user status
+```
+
+Instala Pi con npm bajo el mismo usuario que ejecutará el servicio. Si tienes Pi 1.11.0 instalado con npm, conserva esa instalación. La gestión de proveedores importa los módulos de la distribución npm.
+
+```bash
+npm install --global --prefix "$HOME/.local" @earendil-works/pi-coding-agent@1.11.0
+export PATH="$HOME/.local/bin:$PATH"
+pi --version
+mkdir -p "$HOME/workbench"
+cd "$HOME/workbench"
+pi
+```
+
+En Pi usa `/login` y `/model` para preparar la cuenta, comprueba los avisos de confianza y sal con `/quit`. También puedes gestionar los proveedores desde la app. Cada servidor usa sus propias credenciales.
+
+### 2. Copiar el repositorio
+
+Puedes usar un clon de Git, el ZIP de fuentes o un fichero `.bundle` con el historial. Para crear y enviar el bundle desde el primer equipo, ejecuta esto en la raíz del proyecto. Sustituye el destino de ejemplo por el usuario y el nombre de Tailscale del segundo equipo. El envío con `scp` solo se utiliza para copiar el archivo.
+
+```bash
+mkdir -p out
+git bundle create out/Pi-Mobile.bundle --all
+scp out/Pi-Mobile.bundle usuario@servidor-dos:Pi-Mobile.bundle
+```
+
+En el segundo equipo ejecuta lo siguiente.
+
+```bash
+git clone -b main "$HOME/Pi-Mobile.bundle" "$HOME/pi-mobile"
+cd "$HOME/pi-mobile"
+```
+
+Si utilizas el ZIP, descomprímelo y entra en `pi-mobile/`. Si el programa de extracción pierde los permisos, ejecuta `chmod +x scripts/*.sh gradlew`.
+
+### 3. Instalar el puente
+
+La variante ligera permite probar la conexión sin descargar modelos de voz. No necesita Android Studio, Android SDK, Java ni la clave de firma del primer equipo.
+
+```bash
+scripts/install.sh --server-only --no-voice "$HOME/workbench"
+systemctl --user status pi-mobile.service --no-pager
+~/.local/bin/pi-mobile profile
+~/.local/bin/pi-mobile pair
+```
+
+Para incluir dictado local desde el principio usa `scripts/install.sh --server-only "$HOME/workbench"`. También puedes ejecutar esta variante más adelante para activarlo. Descargará los modelos y creará un entorno Python. El instalador vuelve a iniciar el servicio. Hazlo cuando no haya tareas ni terminales en curso.
+
+En la primera instalación puedes pasar varias carpetas existentes con rutas absolutas y nombres finales distintos. Sin argumentos se crea `~/workbench`. Para añadir un proyecto después, edita únicamente el objeto `projects` de `~/.config/pi-mobile/config.json` y reinicia el servicio. Por ejemplo, este fragmento representa dos carpetas.
+
+```json
+{
+  "projects": {
+    "Web": "/srv/proyectos/web",
+    "Android": "/srv/proyectos/android"
+  }
+}
+```
+
+Conserva el resto de campos de ese archivo. Una segunda ejecución del instalador conserva la configuración existente. Si necesitas que el servicio de usuario arranque sin iniciar sesión, comprueba `loginctl show-user "$USER" -p Linger` y, si procede en tu equipo, activa `sudo loginctl enable-linger "$USER"`.
+
+### 4. Importar el servidor en el móvil
+
+1. Copia completa la línea que imprime `pi-mobile profile` desde un canal de confianza. Contiene `pimobile-v1|IP:puerto|certificadoDERbase64`, con el certificado **público** del servidor.
+2. En **Servidores → Añadir servidor**, escribe un nombre, pega el perfil y toca **Guardar y conectar**. Android comprueba la IP, la vigencia, la firma y el nombre alternativo del certificado. Rechaza perfiles duplicados.
+3. Introduce el código recién generado con `pi-mobile pair`. Prueba un chat y abre el explorador para comprobar que estás en la carpeta correcta. Puedes volver al servidor anterior desde el mismo selector.
+
+## Servidores y dispositivos
+
+<p>
+  <img src="docs/capturas/servers.png" width="25%" alt="Servidores de muestra">
+  <img src="docs/capturas/provider.png" width="25%" alt="Formulario de proveedor personalizado">
+  <img src="docs/capturas/diff.png" width="25%" alt="Vista de diferencias de Git">
+</p>
+
+- **Otro móvil en el mismo servidor.** Instala la misma APK. Si falta el perfil, impórtalo. Genera un `pair` nuevo por móvil. Cada código sustituye al código pendiente, funciona una vez, dura diez minutos y admite cinco intentos. Los dispositivos ya vinculados siguen autorizados.
+- **Otra máquina en el mismo móvil.** Cada perfil guarda por separado su token cifrado, proyecto, última sesión y opción de dictado. Al cambiar, el móvil cierra el socket anterior y abre el del servidor elegido. El borrador activo se conserva en memoria mientras la app siga viva.
+- **Pérdida del móvil.** Ejecuta `devices` en cada servidor y localiza el identificador de 12 caracteres junto al modelo y la fecha. Revoca ese identificador. Se desconectan sus conexiones activas y se cierra su terminal.
+- **Eliminar un perfil o desvincular.** Borra el acceso de ese Android. Para anular el permiso en el servidor usa `revoke`. Para sustituir un certificado en la misma IP y puerto, elimina el perfil local, importa el nuevo y vuelve a vincular.
+
+```bash
+~/.local/bin/pi-mobile devices
+# Sustituye el identificador por el que devuelva devices.
+~/.local/bin/pi-mobile revoke 0123456789ab
+# Solo en caso de querer anular todos los dispositivos y el código pendiente.
+~/.local/bin/pi-mobile revoke --all
+```
+
+## Git
+
+Pulsa **+ → Git** o escribe `/git`. La vista usa el repositorio del proyecto. Si la carpeta contiene varios repositorios directos, toca el nombre para elegir uno. Los cambios se consultan en el servidor, sin enviar archivos al proveedor.
+
+| Pestaña | Qué muestra |
+| --- | --- |
+| Cambios | Rama, HEAD, rama de seguimiento, commits por delante y por detrás, conflictos, archivos preparados, pendientes y sin seguimiento. Los totales de líneas corresponden a los archivos que Git incluye en cada diff. |
+| Historial | Commits de la rama actual en páginas de 40. Puedes filtrar por autor, texto o identificador y tocar un commit para ver su información y parche. |
+| Ramas | Ramas locales, referencias remotas, etiquetas, nombres de remotos y stash. Las referencias son las del último fetch realizado en el servidor. |
+| Archivos | Árbol del proyecto, búsqueda por nombre y visor de código. |
+
+Toca un archivo para comparar sus cambios con el índice o con HEAD. Una línea verde es una adición y una roja es una eliminación. Si un archivo aparece en los dos grupos puedes revisar las dos versiones por separado. Desde el diff puedes abrir el archivo de trabajo o preparar una petición para Pi.
+
+**Preparar archivo** añade el archivo completo al índice. **Retirar del índice** conserva la copia en disco. Revisa todo lo preparado antes de pulsar **Crear commit**. La confirmación enumera los archivos, incluidos los que haya preparado otro proceso. El commit se guarda localmente con la identidad y los hooks del servidor. Configura `git config user.name` y `git config user.email` en el repositorio si faltan. Para publicar, cambiar de rama o resolver conflictos puedes abrir Bash.
+
+Si cambia el índice o el contenido de texto revisado, actualiza el diff antes de confirmar. Evita editar desde otro proceso durante esas operaciones. Los conflictos, operaciones Git en curso, vistas truncadas y algunos archivos especiales requieren la terminal. La vista muestra hasta 800 archivos, 300 referencias, 40 entradas de stash y 150 000 caracteres por parche. Selecciona un proyecto más específico si el repositorio es muy grande.
+
+## Explorador de archivos
+
+En **+ → Explorador de archivos**, `/ide` o `/files`, toca una carpeta y usa la ruta de arriba para volver a cualquiera de sus niveles. El icono del ojo muestra archivos ocultos. Escribe un nombre y pulsa la lupa para buscar en las subcarpetas. La búsqueda omite carpetas de dependencias y compilación frecuentes. El visor conserva accesos a los seis archivos recientes del proyecto.
+
+- El visor de solo lectura ofrece numeración, resaltado básico de sintaxis, ajuste de línea, tamaño de texto, copia y búsqueda. Con `:42` en la búsqueda puedes saltar a la línea 42 de un archivo.
+- **Ver cambios de Git** abre el diff si lo hay. **Revisar con Pi** añade la ruta a un borrador de chat que puedes editar antes de enviar.
+- La vista previa muestra los primeros 256 KiB de texto UTF-8. Recorta líneas muy largas en pantalla. Los binarios muestran sus datos básicos. Se omiten enlaces simbólicos, `.git` y varias rutas típicas de credenciales. La búsqueda y las listas tienen límites para proteger la memoria del móvil.
+
+## Uso y créditos
+
+En **Opciones de Pi → Uso y créditos** o con `/usage`, consulta el proveedor del modelo activo. **Actualizar** realiza una nueva consulta. Los resultados incluyen la hora de consulta. La app muestra por separado los datos de cuenta y el coste estimado de la sesión.
+
+| Proveedor | Datos que se muestran cuando la cuenta los facilita |
+| --- | --- |
+| OpenAI Codex con OAuth | Porcentaje disponible por periodo, próxima renovación y créditos si la cuenta devuelve un saldo. Usa la [consulta de uso del cliente de Codex](https://github.com/openai/codex/blob/main/codex-rs/backend-client/src/client/rate_limit_resets.rs). Es una interfaz interna y puede cambiar. |
+| OpenRouter | [Uso y límites de la clave](https://openrouter.ai/docs/api_reference/limits), gasto diario, semanal, mensual y total. El [saldo global](https://openrouter.ai/docs/api/api-reference/credits/get-credits) solo aparece si la credencial lo permite. |
+| DeepSeek | [Saldo de la cuenta](https://api-docs.deepseek.com/api/get-user-balance) en la moneda devuelta por el proveedor. |
+| Otros proveedores, URL personalizada o consulta rechazada | Métricas que Pi haya registrado para el proveedor en esta sesión. El enlace al panel de la cuenta se ofrece cuando está configurado. |
+
+El puente solicita los datos de cuota a direcciones fijas del proveedor usando la autenticación de Pi. No envía el chat en esa consulta. Las cifras locales suman las entradas de uso y respuestas de ese proveedor en todas las ramas de la sesión, incluidos los tokens de caché. No representan la facturación de toda la cuenta. Las suscripciones y los modelos sin tarifa registrada pueden mostrar un coste estimado de cero. Para revisar el contexto de la conversación usa **Uso y coste**.
 
 ## Qué se puede hacer
 
@@ -34,11 +200,11 @@ En **Opciones de Pi → Proveedores** aparecen los proveedores del registro real
 
 **Añadir proveedor personalizado** permite registrar un identificador nuevo, URL base, formato de API, modelos y clave opcional. Para Ollama en el servidor, usa por ejemplo `ollama-local`, `http://localhost:11434/v1`, `openai-completions` y el identificador de un modelo que ya tengas descargado. Las claves se escriben en el almacén de autenticación de Pi. La definición de modelos se añade a `models.json` sin sustituir proveedores existentes. Guardar una clave no comprueba su validez ni consume una petición de inferencia.
 
-**Opciones de Pi → Ajustes de Pi** incluye 57 campos globales de modelo, razonamiento, red, reintentos, confianza, interfaz, terminal, imágenes, recursos, contexto y herramientas. Cada cambio modifica únicamente el campo elegido con el bloqueo de archivos de Pi. Los ajustes de terminal afectan a la interfaz de Pi, que conserva su propio tema. Pulsa **Recargar Pi** al terminar para aplicar los cambios al chat. Las demás sesiones activas se pueden recargar de forma independiente. Los modelos y niveles de razonamiento ya guardados en una sesión pueden prevalecer sobre los valores por defecto.
+**Opciones de Pi → Ajustes de Pi** incluye 77 campos globales de modelo, razonamiento, red, reintentos, confianza, interfaz, terminal, imágenes, recursos, contexto y herramientas. Cada cambio modifica únicamente el campo elegido con el bloqueo de archivos de Pi. Los ajustes de terminal afectan a la interfaz de Pi, que conserva su propio tema. Pulsa **Recargar Pi** al terminar para aplicar los cambios al chat. Las demás sesiones activas se pueden recargar de forma independiente. Los modelos y niveles de razonamiento ya guardados en una sesión pueden prevalecer sobre los valores por defecto.
 
 ## Modo nativo
 
-Pulsa el icono de terminal junto a los ajustes o entra desde **+ → Modo nativo** o **Opciones de Pi → Modo nativo** cuando haya terminado el turno. Pulsa **Abrir Pi en esta sesión** o selecciona uno de los 22 comandos del Pi 0.80.3 instalado. Si seleccionas un comando, se prepara en el campo inferior. Compruébalo y pulsa Intro para enviarlo. La lista se lee del Pi instalado. Incluye la navegación interactiva de `/tree`, `/scoped-models`, `/trust`, `/hotkeys`, `/reload`, `/import` y las funciones de las extensiones. `/share` puede publicar la sesión fuera de tu servidor.
+Pulsa el icono de terminal junto a los ajustes o entra desde **+ → Modo nativo** o **Opciones de Pi → Modo nativo** cuando haya terminado el turno. Pulsa **Abrir Pi en esta sesión** o selecciona uno de los 24 comandos del Pi 1.11.0 instalado. Si seleccionas un comando, se prepara en el campo inferior. Compruébalo y pulsa Intro para enviarlo. La lista se lee del Pi instalado. Incluye la navegación interactiva de `/tree`, `/scoped-models`, `/trust`, `/hotkeys`, `/reload`, `/import` y las funciones de las extensiones. `/share` puede publicar la sesión fuera de tu servidor.
 
 **Abrir terminal Bash** inicia `/bin/bash -i` sin Pi en la carpeta del proyecto. Puedes ejecutar varios comandos, cambiar de directorio o usar programas interactivos. La salida de esta terminal queda fuera del chat. Tu usuario del servidor ejecuta cada orden directamente con los permisos del servicio. Comprueba los comandos antes de pulsar Intro. El servicio tiene `NoNewPrivileges=true` y la shell puede tener un entorno distinto al de tu sesión SSH.
 
@@ -49,7 +215,7 @@ La app conecta ambas terminales por el mismo WebSocket con TLS sobre Tailscale. 
 - Desliza el contenido verticalmente para consultar hasta 300 líneas anteriores. La flecha inferior vuelve al final. El botón de copiar toma la pantalla visible y los botones − y + ajustan el texto.
 - Usa `exit` en Bash, `/quit` en Pi o la flecha de volver para cerrar y reabrir el chat de origen. La flecha pide confirmación porque cerrar la terminal puede interrumpir procesos. Si desde Pi has abierto otro chat, selecciónalo después en el historial.
 
-Cada sesión admite una terminal a la vez. El proceso RPC de esa sesión se detiene antes de iniciar la terminal. La reconexión del mismo dispositivo recupera la pantalla hasta 30 minutos después de perder la conexión. El modo de texto no implementa protocolos de imágenes ni sincronización automática del portapapeles. Algunos atajos dependen del teclado de Android.
+Cada sesión admite una terminal a la vez, reservada al dispositivo que la abrió. El proceso RPC de esa sesión se detiene antes de iniciar la terminal. La reconexión del mismo dispositivo recupera la pantalla hasta 30 minutos después de perder la conexión. El modo de texto no implementa protocolos de imágenes ni sincronización automática del portapapeles. Algunos atajos dependen del teclado de Android.
 
 ## Dictado local
 
@@ -75,33 +241,60 @@ Las sesiones guardadas por la terminal se pueden reanudar si pertenecen a los pr
 
 ## Administración y seguridad
 
-El proceso se instala para tu usuario con systemd. En este servidor escucha en `wss://<IP_TAILSCALE>:8787/v1`. Requiere la dirección de la interfaz `tailscale0` o loopback para pruebas. No necesita publicar el puerto en el router. Limita la conectividad al dispositivo autorizado mediante las reglas de acceso de tu red Tailscale. El APK incorpora la IP y el certificado público. Android verifica el certificado y la IP y guarda el token de sesión cifrado con una clave de Android Keystore. El puente conserva hashes de los tokens en el servidor. No compartas códigos de vinculación ni la carpeta privada de configuración.
+**Cualquier móvil vinculado puede ejecutar comandos con tu cuenta.** Configura el servicio con un usuario de confianza y limita qué dispositivos pueden acceder al puerto por Tailscale. El listado de proyectos determina las carpetas iniciales, no aísla los procesos del resto de tus archivos. Revisa las extensiones y permisos de confianza en Pi. Los proveedores reciben las solicitudes del chat cuando envías un mensaje. Un diff o un archivo de código puede contener secretos incluso con el filtrado de nombres habituales.
 
-**Un dispositivo vinculado puede ejecutar comandos con tu cuenta.** La lista de proyectos limita las carpetas iniciales y las sesiones visibles. Las herramientas de Pi tienen los permisos de tu usuario, incluido el acceso a otros archivos. Pi respeta las decisiones de confianza de la cuenta y se inicia con `--offline` para evitar peticiones de inicio. Antes de confiar en un proyecto, revisa sus recursos y extensiones. El proveedor configurado recibe los prompts al usar el chat. La confirmación de comandos del chat se aplica a `!` y `!!`. En la terminal Bash, Intro ejecuta la orden directamente.
+La conexión usa `wss://IP_DE_TAILSCALE:8787/v1`. El servidor comprueba que la dirección pertenezca a `tailscale0` o a loopback para las pruebas. Android fija el certificado público y cifra el token de cada perfil con Android Keystore. El puente guarda hashes de los tokens. Protege la carpeta privada y no compartas códigos de vinculación. La terminal hereda los permisos del servicio. El chat solicita confirmación para `!` y `!!`. En Bash cada Intro ejecuta la orden.
+
+| Ruta en Linux | Contenido |
+| --- | --- |
+| `~/.local/share/pi-mobile/server/` | Copia ejecutable del servidor y dependencias de Node. |
+| `~/.local/bin/pi-mobile` | Herramientas de perfiles, vinculación y revocación. |
+| `~/.config/systemd/user/pi-mobile.service` | Unidad de usuario y rutas de Pi y Node. |
+| `~/.config/pi-mobile/config.json` | Host, puerto, ejecutable de Pi, agente, Python y mapa de proyectos. |
+| `~/.config/pi-mobile/` | Certificado, clave TLS, dispositivos, modelos de voz y, en el equipo de compilación, firma de Android. |
+| `~/.pi/agent/` | Configuración, proveedores, credenciales y sesiones de Pi. |
 
 ```bash
 systemctl --user status pi-mobile.service
-journalctl --user -u pi-mobile.service -n 50
-~/.local/bin/pi-mobile pair
-~/.local/bin/pi-mobile revoke
+journalctl --user -u pi-mobile.service -n 50 --no-pager
+systemctl --user restart pi-mobile.service
+# Para detenerlo y quitar el inicio automático
 systemctl --user disable --now pi-mobile.service
 ```
 
-**Revocar** invalida todos los dispositivos, códigos y conexiones. Desvincular desde el móvil borra el acceso local. Si pierdes el móvil, revoca desde el servidor. El servicio se instala en `~/.local/share/pi-mobile/server`. La configuración reside en `~/.config/pi-mobile/config.json`. Modifica `projects` con nombres y rutas absolutas y reinicia el servicio con `systemctl --user restart pi-mobile.service` cuando no haya trabajos activos. Protege y respalda `signing.p12` y `signing-password` para poder actualizar la misma aplicación. Si cambia la IP o el certificado, genera un certificado con la IP correcta, actualiza el perfil y recompila.
+### Actualizar Pi o el puente
 
-## Construcción y actualización
+1. Comprueba `node --version`, `command -v pi` y `pi --version`. La versión probada es **Pi 1.11.0**. El servicio usa la ruta de `pi` del archivo `config.json`. Si has movido el binario, actualízala.
+2. Guarda una copia privada de la configuración y de la firma. Aplica la nueva versión del código al directorio del proyecto. Si has recibido otro bundle, puedes comparar el contenido con `git fetch /ruta/Pi-Mobile.bundle main` y `git log --oneline HEAD..FETCH_HEAD` antes de integrar con `git merge --ff-only FETCH_HEAD`.
+3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
+4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
 
-Servidor Linux con systemd de usuario, Tailscale, Node.js 22, npm, Pi autenticado, OpenSSL, Python 3 con venv, curl, g++, make y cabeceras de Node para node-pty, JDK 17 o 21 y Android SDK 35 con Build Tools 35.0.0. El primer arranque del instalador descarga los pesos de Parakeet y Whisper y crea un entorno de Python privado. Usa rutas absolutas para los proyectos iniciales. Si la configuración ya existe, se conserva. El instalador reinicia el servicio.
+Pi Mobile 0.4.0 adapta el registro de modelos, OAuth, las respuestas de herramientas y la cola a Pi 1.11.0. El chat espera el evento `agent_settled` para dar un turno por terminado. Los niveles de razonamiento proceden del modelo activo. Los comandos nativos se obtienen del Pi instalado. Las integraciones están descritas en la documentación de [RPC](https://docs.earendil.com/pi/latest/rpc), [eventos JSON](https://docs.earendil.com/pi/latest/json) y [ajustes](https://docs.earendil.com/pi/latest/settings). Si cambias de versión, repite las pruebas. Algunos módulos internos del paquete npm pueden cambiar.
+
+## Compilar la APK
+
+El proyecto incluye el wrapper de Gradle. Se necesita JDK 17 o 21 con `keytool` y Android SDK 35 con Build Tools 35.0.0. Configura `JAVA_HOME` y `ANDROID_HOME`. Para crear el primer servidor con el material de firma y compilar en el mismo equipo, ejecuta desde la raíz del proyecto lo siguiente.
 
 ```bash
-scripts/install.sh "$HOME/workbench" "$HOME/otro-proyecto"
+scripts/install.sh "$HOME/workbench"
 scripts/build-apk.sh
-scripts/share-apk.sh
+(cd out && sha256sum -c SHA256SUMS)
 ```
 
-El último paso es opcional. Publica únicamente el APK firmado durante 24 horas por HTTP sobre Tailscale en el puerto 8788. Para detenerlo antes usa `systemctl --user stop pi-mobile-download.service`. El enlace no proporciona acceso a Pi. No se incluyen claves privadas en la APK ni en el código fuente. En otro equipo de compilación basta con el archivo público `client.properties` y tu propia firma. Define `ANDROID_HOME` y `JAVA_HOME` para Gradle. En este espacio se puede cargar el entorno ya preparado con `source .build/env`.
+Si el servicio ya existe y falta la firma, `scripts/configure.sh` genera lo necesario sin reiniciar el puente. Para reconstruir una actualización desde otro entorno de compilación, configura `PI_MOBILE_HOME` con la carpeta que contenga `client.properties` y la misma firma personal. Mantén fuera de Git las claves privadas, la contraseña, los archivos de autenticación y las configuraciones de equipos reales. El perfil incorporado en la APK contiene únicamente dirección y certificado público.
 
-## Pruebas
+`scripts/share-apk.sh` crea un servicio temporal que ofrece únicamente la APK firmada por HTTP dentro de Tailscale durante 24 horas en el puerto TCP 8788. Muestra la URL al ejecutarlo. Para detenerlo o reemplazar una descarga anterior usa `systemctl --user stop pi-mobile-download.service`. El puente sigue funcionando en 8787.
+
+## Desarrollo y pruebas
+
+| Directorio | Responsabilidad |
+| --- | --- |
+| `app/src/main/java/dev/pimobile/` | Chat, configuración, selector de servidores, bóveda, terminal, explorador, Git y dictado. |
+| `app/src/test/` | Navegación, formularios, perfiles, terminal, lector de código y pruebas con Robolectric. |
+| `server/` | WebSocket, sesiones RPC, administración, uso, PTY, Git, archivos y transcripción. |
+| `server/test/` | Proveedor local de prueba, credenciales temporales, repositorios desechables y pruebas de integración. |
+| `scripts/` | Instalación, firma, distribución de la APK, modelos y comparativa de dictado. |
+| `docs/` | Capturas con datos de ejemplo y mediciones de voz. |
 
 ```bash
 npm ci --prefix server
@@ -109,5 +302,31 @@ npm test --prefix server
 ./gradlew testDebugUnitTest
 ```
 
-La integración ejecuta el binario real de Pi con un directorio temporal, un proveedor local de prueba y un certificado efímero. Comprueba autenticación, eventos, lectura de archivo, cola, reconexión, persistencia, árbol, bifurcación, clonado, preferencias, alta y baja de credenciales de prueba, entrada a la TUI, cambio de tamaño, comandos en Bash, historial, recuperación de la pantalla después de reconectar y aislamiento entre dispositivos. Robolectric prueba la interfaz de Compose y genera capturas en `app/build/screens` con mensajes de ejemplo. Las pruebas no consumen créditos del proveedor.
+La integración del servidor inicia Pi real con un proveedor SSE local, configuración temporal y certificado efímero. Prueba las herramientas, la cola, reconexión, proveedores, preferencias, árbol, bifurcación, terminal, revocación, cuotas, acceso a archivos y operaciones Git. Las pruebas ordinarias no necesitan credenciales de un proveedor. Android genera capturas en `app/build/screens`.
 
+El ensayo opcional `livePty` se omite si falta `PI_TEST_ACCESS_FILE`. Requiere un archivo temporal que contenga un token de dispositivo desechable del servidor incorporado en la compilación. Consulta el uso real del proveedor y abre Pi y Bash. Con `PI_TEST_PROJECT` también abre un repositorio con README e historial. Revoca el token de prueba y elimina el archivo después del ensayo. Evita publicar capturas o informes de sesiones reales.
+
+### Generar una copia portátil
+
+```bash
+mkdir -p out
+git bundle create out/Pi-Mobile.bundle --all
+git bundle verify out/Pi-Mobile.bundle
+git archive --format=zip --prefix=pi-mobile/ -o out/Pi-Mobile-fuentes.zip HEAD
+```
+
+El bundle conserva las referencias y el historial de Git. El ZIP contiene una instantánea del código. Los dos excluyen los archivos privados de instalación, la APK firmada, las dependencias descargadas y los pesos de voz.
+
+## Diagnóstico
+
+| Síntoma | Comprobación |
+| --- | --- |
+| El móvil no conecta | Comprueba Tailscale en ambos dispositivos, `tailscale ip -4`, `ss -ltn`, las reglas de acceso y el estado del servicio. El navegador no es un cliente de `/v1`. |
+| Certificado incorrecto | Confirma la IP del servidor, el reloj del móvil y la procedencia del perfil. Si cambia el certificado, vuelve a importar el perfil desde un canal fiable. |
+| Código rechazado | Genera otro con `pair` en la máquina seleccionada. No reutilices el de otro teléfono. |
+| Pi no arranca o falta el registro de proveedores | Comprueba que la instalación npm y el binario de `config.json` corresponden a Pi 1.11.0 y que el proyecto existe. Consulta el diario de systemd. |
+| La terminal no recibe pantalla | Actualiza ambos extremos. Espera al final del turno, pulsa **Reconectar** o comprueba si la terminal la está utilizando otro dispositivo. |
+| Falta el micrófono | Un servidor instalado con `--no-voice` oculta el botón. Para usarlo instala el puente con voz y concede el permiso de micrófono a Android. |
+| Git aparece vacío | Comprueba la carpeta del chat y `git status` en ella. Si el repositorio está a mayor profundidad, añádelo a `projects`. |
+| No aparece un saldo | Comprueba el proveedor activo, sus permisos y su panel de cuenta. Para una URL personalizada solo se muestran datos locales. |
+| Un cambio de ajustes no se aplica | Recarga Pi en el chat. La selección de modelo de una sesión existente puede prevalecer sobre el valor por defecto. |
