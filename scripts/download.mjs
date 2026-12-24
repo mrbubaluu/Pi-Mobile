@@ -15,6 +15,7 @@ const server = createServer((req,res)=>{
     'Content-Type':'application/vnd.android.package-archive',
     'Content-Disposition':'attachment; filename="Pi-Mobile.apk"',
     'Content-Length':apk.length,
+    'Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff'
   });
   res.end(apk);

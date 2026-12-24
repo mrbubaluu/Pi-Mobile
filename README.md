@@ -367,6 +367,8 @@ systemctl --user disable --now pi-mobile.service
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
 
+Pi Mobile 0.8.1 añade [avatares reactivos y GIF personalizados](#modo-llamada). Si la llamada ya funciona, basta con actualizar la APK; no hace falta reiniciar el puente.
+
 Pi Mobile 0.8.0 añade [imágenes en el chat](#imágenes-en-el-chat). Actualiza tanto la APK como el puente.
 
 Pi Mobile 0.7.1 corrige los enlaces del chat y el seguimiento de mensajes, añade el indicador de llamada y permite recibir notificaciones de turnos terminados. Actualiza la APK con la misma firma. Para los avisos, actualiza también el puente con el instalador, conservando tus opciones de voz.
