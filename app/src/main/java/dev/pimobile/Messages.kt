@@ -51,7 +51,14 @@ import kotlinx.coroutines.delay
 fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val showDown by remember { derivedStateOf {list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 100} }
+    val showDown = list.canScrollBackward
+    val latestId = vm.rows.lastOrNull()?.str("id")
+    DisposableEffect(latestId) {
+        // In reverse layout, offset zero tracks the bottom as a reply grows.
+        // When a row arrives, override key anchoring only if already at the bottom.
+        if (latestId != null && !list.canScrollBackward) list.requestScrollToItem(0)
+        onDispose { }
+    }
     val ctx = LocalContext.current
     val renderer = remember(ctx) {
         Markwon.builder(ctx).usePlugin(StrikethroughPlugin.create()).build()

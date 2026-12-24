@@ -319,6 +319,42 @@ class ChatTest {
         ui.onNodeWithText("Nuevo proyecto").assertIsDisplayed()
     }
 
+    @Test fun chatFollowsLatestUntilReadingHistory() {
+        val vm=Chat(ApplicationProvider.getApplicationContext())
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"project":"lab","id":"follow"}""")
+        fun message(i:Int)=JSONObject().put("id","row$i").put("role","user").put("text","Mensaje $i")
+        vm.rows.addAll((0..30).map(::message))
+        render(vm)
+        val list=ui.onNode(hasScrollToIndexAction())
+        val down=ui.onNodeWithContentDescription("Último mensaje")
+        ui.onNodeWithText("Mensaje 30").assertIsDisplayed()
+        ui.runOnIdle { vm.rows.add(message(31)) }
+        ui.onNodeWithText("Mensaje 31").assertIsDisplayed()
+        down.assertDoesNotExist()
+
+        list.performScrollToIndex(8)
+        val anchor=ui.onNodeWithText("Mensaje 23")
+        val before=anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val reply=JSONObject().put("id","stream").put("role","assistant").put("running",true)
+        fun updateReply(text:String)=JSONObject(reply.toString()).put("text",text)
+        ui.runOnIdle { vm.rows.add(updateReply("Respuesta inicial")) }
+        val longReply=(1..40).joinToString("\n") { "Línea de la respuesta $it" }
+        ui.runOnIdle { vm.rows[vm.rows.lastIndex]=updateReply(longReply) }
+        check(anchor.fetchSemanticsNode().boundsInRoot==before)
+        down.assertIsDisplayed().performClick()
+        down.assertDoesNotExist()
+        val replyBottom=ui.onNodeWithText(longReply).fetchSemanticsNode().boundsInRoot.bottom
+        val extended="$longReply\nContinúa la respuesta"
+        ui.runOnIdle { vm.rows[vm.rows.lastIndex]=updateReply(extended) }
+        check(ui.onNodeWithText(extended).fetchSemanticsNode().boundsInRoot.bottom==replyBottom)
+        down.assertDoesNotExist()
+        ui.runOnIdle { vm.rows.add(message(32)) }
+        ui.onNodeWithText("Mensaje 32").assertIsDisplayed()
+        down.assertDoesNotExist()
+    }
+
     @Test fun chatLinksOpenOnTapButNotOnLongPressOrDrag() {
         val vm=Chat(ApplicationProvider.getApplicationContext())
         vm.paired=true
