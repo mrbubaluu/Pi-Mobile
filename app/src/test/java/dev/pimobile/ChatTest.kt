@@ -319,6 +319,57 @@ class ChatTest {
         ui.onNodeWithText("Nuevo proyecto").assertIsDisplayed()
     }
 
+    @Test fun chatLinksOpenOnTapButNotOnLongPressOrDrag() {
+        val vm=Chat(ApplicationProvider.getApplicationContext())
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"project":"lab","id":"links"}""")
+        vm.rows.add(JSONObject().put("id","user").put("role","user")
+            .put("text","Prueba (http://100.72.10.11:8788/app.apk)."))
+        vm.rows.add(JSONObject().put("id","reply").put("role","assistant")
+            .put("text","[Descargar](https://example.org/real.apk) y seguir leyendo."))
+        render(vm)
+        ui.runOnIdle {
+            fun views(root:android.view.View):Sequence<android.widget.TextView> = sequence {
+                if(root is android.widget.TextView) yield(root)
+                if(root is android.view.ViewGroup) for(i in 0 until root.childCount) yieldAll(views(root.getChildAt(i)))
+            }
+            val texts=views(ui.activity.window.decorView).toList()
+            val reply=texts.single {it.text.startsWith("Descargar")}
+            val plain=texts.single {it.text.startsWith("Prueba")}
+            val activity=org.robolectric.Shadows.shadowOf(ui.activity)
+            fun touch(view:android.widget.TextView,offset:Int,hold:Long=0,drag:Boolean=false) {
+                val layout=view.layout
+                val x=view.totalPaddingLeft + (layout.getPrimaryHorizontal(offset)+layout.getPrimaryHorizontal(offset+1))/2
+                val y=view.totalPaddingTop + layout.getLineBaseline(layout.getLineForOffset(offset))-2f
+                val start=android.os.SystemClock.uptimeMillis()
+                fun event(action:Int,time:Long,dx:Float=0f) {
+                    android.view.MotionEvent.obtain(start,time,action,x+dx,y,0).also {
+                        view.dispatchTouchEvent(it)
+                        it.recycle()
+                    }
+                }
+                event(android.view.MotionEvent.ACTION_DOWN,start)
+                if(drag) event(android.view.MotionEvent.ACTION_MOVE,start+10,100f)
+                if(hold>0) org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(hold,java.util.concurrent.TimeUnit.MILLISECONDS)
+                event(android.view.MotionEvent.ACTION_UP,start+20+hold)
+            }
+            check(reply.isTextSelectable && plain.isTextSelectable)
+            touch(reply,2,drag=true)
+            check(activity.nextStartedActivity==null)
+            touch(reply,15)
+            check(activity.nextStartedActivity==null)
+            touch(reply,2)
+            check(activity.nextStartedActivity.dataString=="https://example.org/real.apk")
+            touch(plain,10)
+            check(activity.nextStartedActivity.dataString=="http://100.72.10.11:8788/app.apk")
+            touch(reply,2,hold=android.view.ViewConfiguration.getLongPressTimeout().toLong()+50)
+            check(activity.nextStartedActivity==null)
+            check(reply.hasSelection())
+        }
+    }
+
     @Test fun nativeViewRendersRealFrameAndAcceptsKeys() {
         val vm=Chat(ApplicationProvider.getApplicationContext())
         val frame=JSONObject(javaClass.getResourceAsStream("/pi-settings.json")!!.bufferedReader().readText())

@@ -25,6 +25,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
+import android.util.TypedValue
 import org.json.JSONObject
 import android.widget.TextView
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -63,7 +65,7 @@ fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
                     "user" -> UserRow(row.str("text"))
                     "tool" -> ToolRow(row)
                     "assistant" -> AssistantRow(row, renderer,vm.state.optBoolean("hideThinking"))
-                    else -> SelectionContainer { Text(row.str("text"),color=Muted,fontSize=14.sp) }
+                    else -> SelectableProse(row.str("text"),Muted,14.sp,20.sp)
                 }
             }
             if (vm.more) item {
@@ -86,7 +88,7 @@ fun UserRow(text:String) {
         Box(Modifier.fillMaxWidth(.87f).wrapContentWidth(Alignment.End)
             .background(Color(0xFF252525),RoundedCornerShape(22.dp,22.dp,5.dp,22.dp))
             .padding(horizontal=16.dp,vertical=12.dp)) {
-            SelectionContainer {Text(text,color=Ink,fontSize=16.sp,lineHeight=23.sp)}
+            SelectableProse(text,Ink,16.sp,23.sp)
         }
     }
 }
@@ -118,12 +120,11 @@ fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean) {
             Spacer(Modifier.weight(1f))
             if (!streaming && text.isNotEmpty()) CopyText(text)
         }
-        if (expanded) SelectionContainer { Text(thinking, color=Muted,fontSize=14.sp,lineHeight=20.sp,
-            modifier=Modifier.padding(vertical=9.dp)) }
+        if (expanded) SelectableProse(thinking,Muted,14.sp,20.sp,Modifier.padding(vertical=9.dp))
         if (text.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             if (streaming || row.optBoolean("failed")) {
-                SelectionContainer {Text(text,color=if(row.optBoolean("failed")) Red else Ink,fontSize=16.sp,lineHeight=24.sp)}
+                SelectableProse(text,if(row.optBoolean("failed")) Red else Ink,16.sp,24.sp)
             } else {
                 val parts=remember(text,renderer){messageParts(renderer,text)}
                 Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -139,7 +140,7 @@ fun AssistantRow(row:JSONObject,renderer:Markwon,hideThinking:Boolean) {
                                     }
                                 }
                             }
-                            is MessagePart.Snippet->SharedBlock(part.label,part.text)
+                            is MessagePart.Snippet->SharedBlock(part.label,part.text,part.quote)
                         }
                     }
                 }
@@ -208,7 +209,7 @@ fun CodeBlock(label:String,text:String,color:Color) {
 
 internal sealed interface MessagePart {
     data class Prose(val content:Spanned,val nested:List<Snippet>):MessagePart
-    data class Snippet(val label:String,val text:String):MessagePart
+    data class Snippet(val label:String,val text:String,val quote:Spanned?=null):MessagePart
 }
 
 // Use the existing Markdown parser, including its handling of nested, indented,
@@ -228,7 +229,7 @@ internal fun messageParts(renderer:Markwon,text:String):List<MessagePart> {
                     nested.add(MessagePart.Snippet("Código",block.literal.removeSuffix("\n")))
                 }
             })
-            result.add(MessagePart.Prose(renderer.render(prose),nested))
+            result.add(MessagePart.Prose(linkedProse(renderer.render(prose)),nested))
             prose=Document()
         }
     }
@@ -246,7 +247,9 @@ internal fun messageParts(renderer:Markwon,text:String):List<MessagePart> {
             node is BlockQuote->{
                 val doc=Document()
                 doc.appendChild(node)
-                snippet("Cita",renderer.render(doc).toString())
+                flush()
+                val quote=linkedProse(renderer.render(doc))
+                result.add(MessagePart.Snippet("Cita",quote.toString().removeSuffix("\n"),quote))
             }
             node is Paragraph && only is Code->snippet("Código",only.literal)
             else->prose.appendChild(node)
@@ -259,17 +262,37 @@ internal fun messageParts(renderer:Markwon,text:String):List<MessagePart> {
 
 @Composable
 private fun FormattedText(renderer:Markwon,content:Spanned) {
-    AndroidView(modifier=Modifier.fillMaxWidth(),factory={context->
+    LinkedTextView(content,Ink,16.5.sp,Modifier.fillMaxWidth(),renderer=renderer)
+}
+
+@Composable
+private fun SelectableProse(text:String,color:Color,size:TextUnit,lineHeight:TextUnit,modifier:Modifier=Modifier) {
+    val linked=remember(text){linkedPlainText(text)}
+    if(linked==null) SelectionContainer { Text(text,modifier,color=color,fontSize=size,lineHeight=lineHeight) }
+    else LinkedTextView(linked,color,size,modifier,lineHeight)
+}
+
+@Composable
+private fun LinkedTextView(content:Spanned,color:Color,size:TextUnit,modifier:Modifier,
+    lineHeight:TextUnit?=null,renderer:Markwon?=null,monospace:Boolean=false) {
+    AndroidView(modifier=modifier,factory={context->
         TextView(context).apply {
-            textSize=16.5f
-            setTextColor(Ink.toArgb())
+            includeFontPadding=false
             setLinkTextColor(Mint.toArgb())
-            setLineSpacing(0f,1.18f)
             setTextIsSelectable(true)
+            movementMethod=ChatLinkMovement(context)
         }
     },update={view->
+        view.textSize=size.value
+        view.setTextColor(color.toArgb())
+        if(monospace) view.typeface=android.graphics.Typeface.MONOSPACE
+        if(lineHeight==null) view.setLineSpacing(0f,1.18f)
+        else {
+            val px=TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,lineHeight.value,view.resources.displayMetrics)
+            view.setLineSpacing(px-view.paint.fontSpacing,1f)
+        }
         if(view.tag!==content) {
-            renderer.setParsedMarkdown(view,content)
+            if(renderer==null) view.text=content else renderer.setParsedMarkdown(view,content)
             view.tag=content
         }
     })
@@ -287,7 +310,7 @@ private fun CopyBlockButton(text:String) {
 }
 
 @Composable
-private fun SharedBlock(label:String,text:String) {
+private fun SharedBlock(label:String,text:String,quote:Spanned?=null) {
     var select by remember(text){mutableStateOf(false)}
     val shape=RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(Surface).border(1.dp,Edge,shape)) {
@@ -297,7 +320,8 @@ private fun SharedBlock(label:String,text:String) {
             CopyBlockButton(text)
         }
         HorizontalDivider(color=Edge)
-        SelectionContainer {
+        if(quote!=null) LinkedTextView(quote,Ink,14.sp,Modifier.fillMaxWidth().padding(15.dp),20.sp,monospace=true)
+        else SelectionContainer {
             Text(text,Modifier.fillMaxWidth().padding(15.dp),color=Ink,fontFamily=FontFamily.Monospace,
                 fontSize=14.sp,lineHeight=20.sp)
         }
