@@ -85,7 +85,10 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) fleet.chat?.stopRecording(false)
+        if (!isChangingConfigurations) fleet.chat?.let {
+            it.endCall()
+            it.stopRecording(false)
+        }
     }
 }
 

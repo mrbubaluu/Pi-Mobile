@@ -3,14 +3,29 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 no_voice=0
+with_call=0
+no_call=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --server-only) export PI_SERVER_ONLY=1; shift ;;
     --no-voice) no_voice=1; shift ;;
+    --with-call) with_call=1; shift ;;
+    --no-call) no_call=1; shift ;;
+    --help|-h)
+      echo 'Uso: scripts/install.sh [--server-only] [--no-voice] [--with-call | --no-call] [carpetas...]'
+      echo 'Sin opciones: dictado local, sin instalar el modelo de llamada. Se conserva la activación anterior.'
+      echo '  --with-call  Instalar y activar Qwen y llama.cpp para llamadas (requiere voz).'
+      echo '  --no-call    Desactivar la llamada sin borrar pesos ni cambiar el dictado.'
+      echo '  --no-voice   Desactivar tanto dictado como llamada.'
+      exit 0 ;;
     --*) echo "Opción desconocida $1" >&2; exit 1 ;;
     *) break ;;
   esac
 done
+if (( with_call && (no_voice || no_call) )); then
+  echo '--with-call no se puede combinar con --no-voice ni --no-call' >&2
+  exit 1
+fi
 required=(pi node npm openssl tailscale systemctl systemd-run git make g++ python3)
 if [[ "$no_voice" == 0 ]]; then required+=(curl); fi
 if [[ "${PI_SERVER_ONLY:-0}" != 1 ]]; then required+=(keytool); fi
@@ -36,6 +51,11 @@ if [[ "$no_voice" == 0 ]]; then
   scripts/parakeet.sh
   scripts/turbo.sh
   "$dir/voice/bin/python" -c 'from faster_whisper import WhisperModel; WhisperModel("small",device="cpu",compute_type="int8")'
+fi
+if (( with_call )); then
+  scripts/call-agent.sh
+elif (( no_call )); then
+  scripts/call-agent.sh --disable
 fi
 node_dir="$(dirname "$(command -v node)")"
 pi_dir="$(dirname "$(command -v pi)")"

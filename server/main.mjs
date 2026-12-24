@@ -8,6 +8,7 @@ import { Access } from './auth.mjs';
 import { catalog, uuid } from './catalog.mjs';
 import { Session } from './session.mjs';
 import { transcribe, warmVoice, stopVoice } from './voice.mjs';
+import { CallAgent } from './call-agent.mjs';
 import { admin, adminActions, detachAdmin } from './admin.mjs';
 import { projectDirectory } from './projects.mjs';
 
@@ -38,6 +39,7 @@ if(process.argv[2]==='profile') {
   process.exit();
 }
 if(process.env.PI_MOBILE_NO_VOICE==='1') config.python=undefined;
+const callAgent = config.python ? new CallAgent(home) : null;
 if (config.host !== '127.0.0.1' && !networkInterfaces().tailscale0?.some(a=>a.address===config.host)) {
   throw Error('Se requiere una dirección local de tailscale0');
 }
@@ -119,7 +121,7 @@ wss.on('connection', ws => {
         ws.authenticated = true;
         ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
         clearTimeout(timer);
-        ws.deliver({type:'welcome', ...auth, ...projectList(),terminalFrames:true,voice:!!config.python});
+        ws.deliver({type:'welcome', ...auth, ...projectList(),terminalFrames:true,voice:!!config.python,callAgent:!!callAgent?.available});
         return;
       }
       if (binary) {
@@ -149,6 +151,21 @@ wss.on('connection', ws => {
       if (msg.type === 'list') return ws.deliver({type:'list',sessions:await listing()});
       if (msg.type === 'open') return await open(ws,msg);
       if (!ws.session || msg.session !== ws.session.id) throw Error('La conversación ha cambiado');
+      if (msg.type==='call_prepare' || msg.type==='call_filter') {
+        if (!callAgent?.available) throw Error('Instala el intermediario local de llamada');
+        if (typeof msg.request!=='string' || msg.request.length>80) throw Error('Identificador no válido');
+        const target=ws.session;
+        let result;
+        try {
+          if (msg.type==='call_prepare') await callAgent.prepare();
+          else result=await callAgent.filter(msg.text);
+        } catch {
+          throw Error('El intermediario local no está disponible. No se envió nada a Pi.');
+        }
+        if (ws.session===target && ws.authenticated && msg.session===target.id)
+          ws.deliver({type:msg.type,session:target.id,request:msg.request,...result});
+        return;
+      }
       await ws.session.run(msg,ws);
     } catch (e) {
       ws.deliver({type:'error', action:binary?'audio':msg?.type, request:msg?.request, error:e.message});
@@ -174,6 +191,7 @@ process.on('SIGUSR1', ()=>{
 });
 process.on('SIGTERM', ()=>{
   stopVoice();
+  callAgent?.stop();
   for (const s of sessions.values()) {
     s.rpc?.close();
     s.terminal?.close();

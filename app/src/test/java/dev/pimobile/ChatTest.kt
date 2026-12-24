@@ -47,6 +47,42 @@ class ChatTest {
         }
     }
 
+    @Test fun callWhilePiWorks() {
+        val vm = Chat(ApplicationProvider.getApplicationContext(), ServerProfile("demo","Estudio","100.72.10.11:8787",""))
+        vm.state = JSONObject("""{"project":"workbench","id":"session","model":{"name":"Modelo de ejemplo"},"active":true,"streaming":true}""")
+        vm.paired=true
+        vm.ready=true
+        vm.callAgentAvailable=true
+        collectWire(vm)
+        vm.rows.add(JSONObject("""{"id":"1","role":"user","text":"Cambia el título y comprueba que las pruebas siguen pasando."}"""))
+        vm.rows.add(JSONObject("""{"id":"2","role":"assistant","text":"He actualizado el título. Voy a ejecutar las pruebas."}"""))
+        render(vm)
+        ui.onNodeWithContentDescription("Llamar a Pi").performClick()
+        ui.onNodeWithText("Iniciar llamada").assertIsDisplayed()
+        ui.onNodeWithText("Cancelar").performClick()
+        ui.runOnIdle { vm.startCall(FakeCallAudio()) }
+        ui.onNodeWithContentDescription("Grabar audio").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Silenciar envíos").performClick()
+        ui.onNodeWithText("En silencio · Micrófono activo").assertIsDisplayed()
+        screen("call")
+        ui.onNodeWithContentDescription("Reactivar envíos").performClick()
+        ui.onNodeWithContentDescription("Colgar").performClick()
+        ui.onNodeWithContentDescription("Interrumpir").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+        ui.onNodeWithText("Mostrar botón de llamada").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.onNodeWithContentDescription("Llamar a Pi").assertDoesNotExist()
+        ui.runOnIdle {
+            check(!Chat(ApplicationProvider.getApplicationContext(),vm.server).showCallButton)
+            vm.displayCallButton(true)
+            vm.callAgentAvailable=false
+        }
+        ui.onNodeWithContentDescription("Grabar audio").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Llamar a Pi").assertDoesNotExist()
+        ui.runOnIdle { vm.voiceAvailable=false }
+        ui.onNodeWithContentDescription("Llamar a Pi").assertDoesNotExist()
+    }
+
     @Test fun pairingAndChat() {
         val vm = Chat(ApplicationProvider.getApplicationContext(),
             ServerProfile("demo","Estudio","100.72.10.11:8787",""))

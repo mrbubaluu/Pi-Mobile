@@ -26,3 +26,6 @@ auth.json
 **/.config/
 *.pcm
 *.wav
+*.gguf
+*.onnx
+llama-b*-bin-*.tar.gz

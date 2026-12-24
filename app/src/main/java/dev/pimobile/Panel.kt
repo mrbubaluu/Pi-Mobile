@@ -133,11 +133,12 @@ fun Panel(vm:Chat) {
                             Option(icons.Refresh,"Recargar Pi","Volver a abrir la sesión actual"){vm.reloadPi()}
                         }
                         if(vm.voiceAvailable) {
-                        Section("Dictado local")
-                        Group {
-                            Option(icons.MicNone,"Rápido","Parakeet v3 · Detección automática",!vm.precise) { vm.voiceQuality(false) }
-                            Option(icons.RecordVoiceOver,"Mayor precisión","Whisper Turbo · Español · Requiere más tiempo",vm.precise) { vm.voiceQuality(true) }
-                        }
+                            Section("Dictado local")
+                            Group {
+                                Option(icons.MicNone,"Rápido","Parakeet v3 · Detección automática",!vm.precise) { vm.voiceQuality(false) }
+                                Option(icons.RecordVoiceOver,"Mayor precisión","Whisper Turbo · Español · Requiere más tiempo",vm.precise) { vm.voiceQuality(true) }
+                                if (vm.callAgentAvailable) Toggle("Mostrar botón de llamada",vm.showCallButton,vm::displayCallButton)
+                            }
                         }
                         Section("Conversación")
                         Group {

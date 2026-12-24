@@ -52,9 +52,23 @@ fun Conversation(vm:Chat) {
         return
     }
     val context = LocalContext.current
+    var confirmCall by remember { mutableStateOf(false) }
+    var callSession by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) vm.record() else vm.notice = "Activa el permiso del micrófono para grabar"
+        if (!allowed) vm.notice = "Activa el permiso del micrófono para grabar"
+        else if (callSession.isEmpty()) vm.record()
+        else if (vm.current == callSession) vm.startCall()
+        callSession = ""
     }
+    if (confirmCall) CallConfirmation(vm, dismiss={confirmCall=false}) {
+        confirmCall = false
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.startCall()
+        else {
+            callSession = vm.current
+            mic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    val call = vm.call
     val focus = LocalFocusManager.current
     LaunchedEffect(vm.sheet,vm.dialog) {
         if (vm.sheet.isNotEmpty() || vm.dialog.isNotEmpty()) focus.clearFocus()
@@ -73,12 +87,13 @@ fun Conversation(vm:Chat) {
             Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(footerHeight+18.dp)
                 .background(Brush.verticalGradient(0f to Bg.copy(0f), .55f to Bg.copy(.15f), 1f to Bg.copy(.65f))))
         } else Box(Modifier.fillMaxSize().padding(top=headerHeight,bottom=footerHeight)) {
-            if (vm.ready && !vm.busy) Welcome(vm)
+            if (call != null) Box(Modifier.align(Alignment.Center)) { Brand(76) }
+            else if (vm.ready && !vm.busy) Welcome(vm)
             else CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp),strokeWidth=2.dp)
         }
         Column(Modifier.fillMaxWidth().onSizeChanged {headerHeight=with(density){it.height.toDp()}}
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-            Header(vm)
+            if (call == null) Header(vm) else CallHeader(vm)
             if(vm.starting) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Ink,trackColor=Surface)
             if (!vm.ready) {
                 Row(Modifier.fillMaxWidth().background(Raised).clickable { vm.connect() }.padding(9.dp),
@@ -107,15 +122,19 @@ fun Conversation(vm:Chat) {
                     Spacer(Modifier.width(11.dp))
                     Text(status, color=Muted,fontSize=14.sp,modifier=Modifier.weight(1f))
                     if (state.optBoolean("streaming")) {
-                        Text(if (vm.mode=="steer") "Redirigir ▾" else "En cola ▾",color=Mint,fontSize=13.sp,
-                            modifier=Modifier.clickable {vm.show("queue")}.padding(6.dp))
+                        val label = if (vm.mode=="steer") "Redirigir" else "En cola"
+                        Text(label + if (call==null) " ▾" else " ⇄",color=Mint,fontSize=13.sp,
+                            modifier=Modifier.clickable {
+                                if (call==null) vm.show("queue")
+                                else vm.mode = if (vm.mode=="steer") "followUp" else "steer"
+                            }.padding(6.dp))
                     }
                 }
             }
             (state.strings("widgets") + state.strings("queued")).takeLast(3).forEach {
                 Text(it,color=Lavender,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,
                     modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp).background(Surface,RoundedCornerShape(14.dp))
-                            .clickable {vm.show("queue")}.padding(horizontal=10.dp,vertical=4.dp))
+                            .clickable(enabled=call==null) {vm.show("queue")}.padding(horizontal=10.dp,vertical=4.dp))
             }
             if (vm.notice.isNotBlank()) {
                 LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
@@ -125,7 +144,8 @@ fun Conversation(vm:Chat) {
                     Action(icons.Close,"Cerrar aviso") {vm.notice=""}
                 }
             }
-            Composer(vm) {
+            if (call != null) CallControls(vm, call)
+            else Composer(vm, phone={confirmCall=true}) {
                 if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.record()
                 else mic.launch(Manifest.permission.RECORD_AUDIO)
             }
@@ -203,7 +223,7 @@ private fun Welcome(vm:Chat) {
 }
 
 @Composable
-fun Composer(vm:Chat, record:()->Unit) {
+fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
     val focus = LocalFocusManager.current
     val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
@@ -248,7 +268,12 @@ fun Composer(vm:Chat, record:()->Unit) {
                         modifier=Modifier.fillMaxWidth().clip(CircleShape).clickable(enabled=vm.ready) {vm.show("projects")}.padding(vertical=2.dp))
                     if(vm.stats.has("tokens")) SessionMeter(vm)
                 }
-                if(vm.voiceAvailable) Action(icons.MicNone,"Grabar audio",enabled=canSend){focus.clearFocus();record()}
+                if(vm.voiceAvailable) {
+                    Action(icons.MicNone,"Grabar audio",enabled=canSend){focus.clearFocus();record()}
+                    if (vm.callAgentAvailable && vm.showCallButton) {
+                        Action(icons.Call,"Llamar a Pi",Mint,canSend) { focus.clearFocus(); phone() }
+                    }
+                }
                 if (vm.busy && !vm.state.optBoolean("terminalLocked")) {
                     FilledIconButton(onClick={
                         vm.send(when {

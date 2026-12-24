@@ -1,8 +1,8 @@
 # Pi Mobile
 
-**0.6.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
+**0.7.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
 
-Controla Pi en tus servidores desde un chat de Android. Puedes dictar en español, seguir herramientas mientras se ejecutan, revisar el código y los cambios de Git, consultar el consumo del proveedor o abrir una terminal real. Una misma APK admite varios servidores de Tailscale y cada servidor puede autorizar varios móviles por separado.
+Controla Pi en tus servidores desde un chat de Android. Puedes dictar en español, [activar la llamada opcional con un LLM local](docs/voz/llamada.md), seguir herramientas mientras se ejecutan, revisar el código y los cambios de Git, consultar el consumo del proveedor o abrir una terminal real. Una misma APK admite varios servidores de Tailscale y cada servidor puede autorizar varios móviles por separado.
 
 <p>
   <img src="docs/capturas/chat.png" width="23%" alt="Chat de Pi Mobile">
@@ -11,7 +11,7 @@ Controla Pi en tus servidores desde un chat de Android. Puedes dictar en españo
   <img src="docs/capturas/usage.png" width="23%" alt="Saldo de ejemplo del proveedor">
 </p>
 
-[Primer uso](#primer-uso) · [Crear un proyecto](#crear-un-proyecto) · [Segundo servidor](#instalar-en-otro-servidor) · [Dispositivos](#servidores-y-dispositivos) · [Git](#git) · [Explorador](#explorador-de-archivos) · [Créditos](#uso-y-créditos) · [Terminal](#modo-nativo) · [Dictado](#dictado-local) · [Compilar](#compilar-la-apk) · [Diagnóstico](#diagnóstico)
+[Primer uso](#primer-uso) · [Crear un proyecto](#crear-un-proyecto) · [Segundo servidor](#instalar-en-otro-servidor) · [Dispositivos](#servidores-y-dispositivos) · [Git](#git) · [Explorador](#explorador-de-archivos) · [Créditos](#uso-y-créditos) · [Terminal](#modo-nativo) · [Llamada](#modo-llamada) · [Dictado](#dictado-local) · [Compilar](#compilar-la-apk) · [Diagnóstico](#diagnóstico)
 
 ## Primer uso
 
@@ -20,6 +20,7 @@ Controla Pi en tus servidores desde un chat de Android. Puedes dictar en españo
 3. En el servidor ejecuta `~/.local/bin/pi-mobile pair`. Escribe el código de ocho dígitos en Android y pulsa **Vincular dispositivo**. Si ya tenías una sesión válida, entrarás directamente.
 4. Escoge un proyecto desde **Conversaciones → Cambiar proyecto** o crea uno con **Nuevo proyecto**. Prueba «Dime en qué carpeta estás y qué archivos hay. No cambies nada». Toca cada herramienta para ver argumentos y resultados.
 5. Con el micrófono, graba hasta dos minutos. Al confirmar la grabación aparecerá el texto transcrito en el borrador. Revísalo y envíalo con la flecha.
+6. Si activaste `--with-call` en el servidor, toca el teléfono junto al micrófono para hablar sin pulsar en cada turno. Lee el aviso y pulsa **Iniciar llamada**. Prueba «Pi, silencio» y después «Pi, escucha».
 
 El menú **+** y **Opciones de Pi** dan acceso al explorador, Git y las dos terminales. Los atajos `/project`, `/git`, `/ide`, `/files` y `/usage` abren las pantallas del móvil sin consumir una petición de inferencia.
 
@@ -37,7 +38,8 @@ Puente Node.js de cada servidor Linux
   ├─ Consultas de cuota → proveedor activo, a petición del usuario
   ├─ node-pty y xterm → Pi interactivo o Bash
   ├─ Git y sistema de archivos → proyecto abierto
-  └─ Python opcional → Parakeet y Whisper en CPU
+  ├─ Python opcional → Parakeet y Whisper en CPU
+  └─ Llamada opcional → Qwen3 local por socket Unix privado de llama.cpp
 ```
 
 El móvil se conecta al puente de un servidor a la vez. Cada servidor conserva sus proyectos, sus credenciales de Pi y el historial de sus sesiones. El chat y las terminales funcionan sin una conexión SSH abierta.
@@ -101,7 +103,15 @@ systemctl --user status pi-mobile.service --no-pager
 ~/.local/bin/pi-mobile pair
 ```
 
-Para incluir dictado local desde el principio usa `scripts/install.sh --server-only "$HOME/workbench"`. También puedes ejecutar esta variante más adelante para activarlo. Descargará los modelos y creará un entorno Python. El instalador vuelve a iniciar el servicio. Hazlo cuando no haya tareas ni terminales en curso.
+**La llamada es opcional.** Elige una variante por servidor. La instalación normal con dictado no descarga Qwen ni llama.cpp. El instalador reinicia el puente: espera a que terminen las tareas y cierra las terminales antes de ejecutarlo.
+
+| Funciones | Instalación en Linux |
+| --- | --- |
+| Chat y herramientas sin voz | `scripts/install.sh --server-only --no-voice "$HOME/workbench"` |
+| Chat y dictado local (predeterminado) | `scripts/install.sh --server-only "$HOME/workbench"` |
+| Chat, dictado y llamada con Qwen | `scripts/install.sh --server-only --with-call "$HOME/workbench"` |
+
+Al actualizar sin indicar `--with-call` ni `--no-call` se conserva la activación previa. Para desactivar la llamada sin borrar el modelo, usa `scripts/install.sh --server-only --no-call`. Para cambiar solo la llamada en un puente 0.7.0 ya instalado, consulta la [guía de activación y desactivación](docs/voz/llamada.md#activar-o-desactivar-solo-la-llamada).
 
 En la primera instalación puedes pasar varias carpetas existentes con rutas absolutas y nombres finales distintos. Sin argumentos se crea `~/workbench`. Para añadir un proyecto después usa [Nuevo proyecto](#crear-un-proyecto) desde Android. Si prefieres configurarlo manualmente, edita únicamente el objeto `projects` de `~/.config/pi-mobile/config.json` y reinicia el servicio. Por ejemplo, este fragmento representa dos carpetas.
 
@@ -266,6 +276,32 @@ La app conecta ambas terminales por el mismo WebSocket con TLS sobre Tailscale. 
 
 Cada sesión admite una terminal a la vez, reservada al dispositivo que la abrió. El proceso RPC de esa sesión se detiene antes de iniciar la terminal. La reconexión del mismo dispositivo recupera la pantalla hasta 30 minutos después de perder la conexión. El modo de texto no implementa protocolos de imágenes ni sincronización automática del portapapeles. Algunos atajos dependen del teclado de Android.
 
+## Modo llamada
+
+[Guía de instalación, privacidad, diagnóstico y pruebas](docs/voz/llamada.md). El botón solo aparece si el servidor tiene voz y la llamada activada. Puedes ocultarlo en ese móvil desde **Opciones de Pi → Dictado local → Mostrar botón de llamada** sin afectar a los demás móviles ni al dictado.
+
+<img src="docs/capturas/call.png" width="260" alt="Llamada en silencio con Pi trabajando en el chat actual">
+
+El botón del **teléfono** abre una llamada en el chat actual, también si Pi ya está trabajando. **No hay revisión antes de enviar**: habla en frases y deja una pausa de aproximadamente un segundo. Qwen interpreta la transcripción antes de enviar la petición al modelo elegido en ese chat sin tocar tu borrador. Durante un turno, toca **Redirigir ⇄** para alternar entre dar indicaciones ahora y ponerlas en cola. Las solicitudes de autorización se resuelven en pantalla, no por voz.
+
+| Control | Efecto |
+| --- | --- |
+| «Pi, silencio» o botón de micrófono | Descarta el audio pendiente y deja de enviar mensajes al agente. Comprueba que aparezca **En silencio**. No retira mensajes ya enviados. |
+| «Pi, escucha» o botón de micrófono | Reactiva los envíos. Di la orden sola y espera a que cambie el indicador antes de continuar. |
+| «Pi, deja de leer» | Interrumpe la lectura actual sin parar a Pi. El botón de altavoz desactiva o reactiva la lectura de las siguientes respuestas. |
+| Cuadrado | Interrumpe el trabajo de Pi, no la llamada. |
+| Teléfono rojo o Atrás | Cierra el micrófono y la lectura. Pi sigue trabajando. |
+
+**Silencio no apaga el micrófono.** El detector del móvil sigue enviando fragmentos de voz por el canal cifrado al transcriptor local de tu servidor. Android comprueba la orden de reactivación y descarta el resto sin enviarlo a Qwen, al chat, al borrador ni al proveedor del modelo. No distingue quién habla. Para una conversación privada, cuelga. La llamada funciona en primer plano: mantiene encendida la pantalla y termina al dejar la app, bloquear el móvil, cambiar de sesión o perder la conexión. No se reinicia automáticamente.
+
+`VoiceCall` coordina cada llamada en Android. Detecta actividad en bloques de 40 ms y usa siempre el [motor rápido](#dictado-local) del servidor. Si pasa un minuto sin pausa descarta esa frase y pide repetirla. Si el transcriptor se satura, la llamada se corta con un aviso.
+
+El puente arranca **Qwen3-1.7B Q4_K_M** en CPU al iniciar la llamada. El modelo recibe cada frase por separado, sin historial, credenciales ni herramientas de Pi. Filtra el ruido y las conversaciones ajenas, limpia muletillas y procesa rectificaciones. Por ejemplo, «Pon el fondo verde, perdón, amarillo» puede dar «Pon el fondo amarillo». Si la frase es dudosa, la app pide repetirla. Si falla el LLM, no se reenvía la transcripción en bruto. El filtro **puede equivocarse** y no sustituye al silencio ni a la revisión manual del dictado. Los envíos aceptados tienen los mismos permisos que los del chat.
+
+`scripts/call-agent.sh` instala en `~/.config/pi-mobile/call/` [llama.cpp b13689](https://github.com/ggml-org/llama.cpp/releases/tag/b13689) para Linux x86_64 y [Qwen3-1.7B cuantizado por Unsloth](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) (Apache 2.0). Verifica las descargas por SHA-256. El proceso usa un socket Unix privado, sin puerto de red, y se cierra tras cinco minutos de inactividad. En el Intel N100 usó unos 1,4 GB de RAM; en pruebas con frases cortas tardó unos 7 s en prepararse y entre 0,6 y 2 s por petición una vez caliente, además de la pausa y el dictado. Las cifras dependen de la carga y de la longitud de la frase.
+
+La lectura utiliza una voz **de español sin conexión** del motor de síntesis de Android. Si no está instalada, la llamada permite seguir dictando y muestra un aviso. Descarga los datos de voz en los ajustes de síntesis de voz del móvil. La app lee frases nuevas y anuncia operaciones como los cambios en archivos, sin recitar el historial, el razonamiento o la salida de terminal. Para evitar que el micrófono recoja las respuestas, usa auriculares. El filtrado de eco depende del dispositivo.
+
 ## Dictado local
 
 **Opciones de Pi → Dictado local** permite cambiar entre dos motores. El modo rápido carga Parakeet TDT 0.6B v3 INT8 al arrancar el servicio y detecta el idioma automáticamente. Mantiene cerca de 1 GB de memoria en este servidor y reutiliza el modelo entre grabaciones. Si no puede cargarse, usa Whisper small local. El modo de mayor precisión usa Whisper large-v3-turbo INT8 con idioma español y carga el modelo al solicitarlo. Puede tardar más que la duración del audio. No se usa un servicio remoto de transcripción ni se guardan las grabaciones. Las descargas de pesos solo ocurren durante la instalación.
@@ -318,7 +354,9 @@ systemctl --user disable --now pi-mobile.service
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
 
-Pi Mobile 0.6.0 incorpora selección de texto, copia por bloque, métricas de sesión y Bash en una unidad de usuario. La versión 0.5.0 incorporó la creación de proyectos. Actualiza el puente y su unidad de systemd en cada equipo con el instalador para activar todas las funciones.
+Pi Mobile 0.7.0 añade la llamada opcional. Para usarla, actualiza también el puente con `scripts/install.sh --server-only --with-call` en un servidor con voz. Un puente anterior conserva el dictado manual, pero no puede filtrar llamadas.
+
+Pi Mobile 0.6.0 incorporó selección de texto, copia por bloque, métricas de sesión y Bash en una unidad de usuario. La versión 0.5.0 incorporó la creación de proyectos. Actualiza el puente y su unidad de systemd en cada equipo con el instalador para activar todas las funciones.
 
 Desde la versión 0.4.0, Pi Mobile adapta el registro de modelos, OAuth, las respuestas de herramientas y la cola a Pi 1.11.0. El chat espera el evento `agent_settled` para dar un turno por terminado. Los niveles de razonamiento proceden del modelo activo. Los comandos nativos se obtienen del Pi instalado. Las integraciones están descritas en la documentación de [RPC](https://docs.earendil.com/pi/latest/rpc), [eventos JSON](https://docs.earendil.com/pi/latest/json) y [ajustes](https://docs.earendil.com/pi/latest/settings). Si cambias de versión, repite las pruebas. Algunos módulos internos del paquete npm pueden cambiar.
 
@@ -340,7 +378,7 @@ Si el servicio ya existe y falta la firma, `scripts/configure.sh` genera lo nece
 
 | Directorio | Responsabilidad |
 | --- | --- |
-| `app/src/main/java/dev/pimobile/` | Chat, configuración, selector de servidores, bóveda, terminal, explorador, Git y dictado. |
+| `app/src/main/java/dev/pimobile/` | Chat, configuración, selector de servidores, bóveda, terminal, explorador, Git, dictado y llamada. |
 | `app/src/test/` | Navegación, formularios, perfiles, terminal, lector de código y pruebas con Robolectric. |
 | `server/` | WebSocket, sesiones RPC, administración, uso, PTY, Git, archivos y transcripción. |
 | `server/test/` | Proveedor local de prueba, credenciales temporales, repositorios desechables y pruebas de integración. |
@@ -351,6 +389,8 @@ Si el servicio ya existe y falta la firma, `scripts/configure.sh` genera lo nece
 npm ci --prefix server
 npm test --prefix server
 ./gradlew testDebugUnitTest
+# Inferencia local real opcional, solo frases de prueba y sin enviar nada a Pi:
+PI_TEST_CALL_HOME="$HOME/.config/pi-mobile" node --test server/test/call-agent.test.mjs
 ```
 
 Las pruebas de directorios crean proyectos en carpetas temporales y comprueban persistencia tras reinicio, permisos de creación, duplicados, rutas obsoletas, enlaces y sincronización de clientes. La integración del servidor inicia Pi real con un proveedor SSE local, configuración temporal y certificado efímero. Prueba las herramientas, la cola, reconexión, proveedores, preferencias, árbol, bifurcación, terminal, revocación, cuotas, acceso a archivos y operaciones Git. Las pruebas ordinarias no necesitan credenciales de un proveedor. Android genera capturas en `app/build/screens`.
@@ -378,6 +418,7 @@ El bundle conserva las referencias y el historial de Git. El ZIP contiene una in
 | Pi no arranca o falta el registro de proveedores | Comprueba que la instalación npm y el binario de `config.json` corresponden a Pi 1.11.0 y que el proyecto existe. Consulta el diario de systemd. |
 | La terminal no recibe pantalla | Actualiza ambos extremos. Espera al final del turno, pulsa **Reconectar** o comprueba si la terminal la está utilizando otro dispositivo. |
 | Falta el micrófono | Un servidor instalado con `--no-voice` oculta el botón. Para usarlo instala el puente con voz y concede el permiso de micrófono a Android. |
+| Falta el teléfono | La llamada no se activa con el dictado. Consulta la [guía de llamada](docs/voz/llamada.md) y comprueba el interruptor de Android. |
 | Git aparece vacío | Comprueba la carpeta del chat y `git status` en ella. Si el repositorio está a mayor profundidad, elige su carpeta desde **Nuevo proyecto**. |
 | No aparece un saldo | Comprueba el proveedor activo, sus permisos y su panel de cuenta. Para una URL personalizada solo se muestran datos locales. |
 | Un cambio de ajustes no se aplica | Recarga Pi en el chat. La selección de modelo de una sesión existente puede prevalecer sobre el valor por defecto. |
