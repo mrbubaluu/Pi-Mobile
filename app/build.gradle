@@ -8,15 +8,34 @@ def profile = new File(home, 'client.properties')
 def props = new Properties()
 if (profile.exists()) profile.withInputStream { props.load(it) }
 def passFile = new File(home, 'signing-password')
+// Pin the offline Silero model; no model downloads on the phone.
+def vadDir = layout.buildDirectory.dir('generated/silero')
+def vadAsset = tasks.register('prepareSilero') {
+    def revision = '446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4'
+    def digest = '59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b'
+    inputs.property('sha256', digest)
+    outputs.dir(vadDir)
+    doLast {
+        def dir = vadDir.get().asFile
+        dir.mkdirs()
+        def url = new URI("https://raw.githubusercontent.com/snakers4/silero-vad/${revision}/src/silero_vad/data/silero_vad_16k_op15.onnx").toURL()
+        byte[] model = url.getBytes(connectTimeout: 15000, readTimeout: 30000)
+        if (java.security.MessageDigest.getInstance('SHA-256').digest(model).encodeHex().toString() != digest) {
+            throw new GradleException('SHA-256 incorrecto para Silero VAD')
+        }
+        new File(dir, 'silero.onnx').bytes = model
+    }
+}
 android {
+    sourceSets.main.assets.srcDir(vadDir)
     namespace 'dev.pimobile'
     compileSdk 35
     defaultConfig {
         applicationId 'dev.pimobile'
         minSdk 26
         targetSdk 35
-        versionCode 14
-        versionName '0.8.5'
+        versionCode 15
+        versionName '0.9.0'
         buildConfigField 'String', 'HOST', '"' + props.getProperty('host', '127.0.0.1:8787') + '"'
         buildConfigField 'String', 'CERT', '"' + props.getProperty('cert', '') + '"'
     }
@@ -49,7 +68,9 @@ android {
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = '17' }
 }
+tasks.named('preBuild') { dependsOn(vadAsset) }
 dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
     testImplementation 'androidx.compose.ui:ui-test-junit4'

@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+// Stand-in length-prefixed worker: distinguish leaked/cancelled packets by their first byte.
+let buf=Buffer.alloc(0),text='';
+process.stdin.on('data',chunk=>{
+  buf=Buffer.concat([buf,chunk]);
+  while (buf.length>=4) {
+    const n=buf.readUIntLE(0,3), op=buf[3];
+    if (buf.length<n+4) return;
+    if (op===1) text+=String.fromCharCode(buf[4]);
+    if (op===0 || op===4) text=op===0?'legacy':'turbo';
+    buf=buf.subarray(n+4);
+    console.log(JSON.stringify({text}));
+    if (op!==1) text='';
+  }
+});

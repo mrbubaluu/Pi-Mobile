@@ -1,1 +1,2 @@
 -keepattributes Signature
+-keep class ai.onnxruntime.** { *; }

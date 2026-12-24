@@ -1,4 +1,4 @@
-# Pi Mobile 0.7.0 · Llamada con Pi
+# Pi Mobile 0.9.0 · Llamada con Pi
 
 [Volver al proyecto](../../README.md) · [Instalación completa](../../README.md#instalar-en-otro-servidor) · [Controles de llamada](../../README.md#modo-llamada)
 
@@ -6,7 +6,7 @@ La llamada permite hablar con el modelo del chat actual mientras trabaja. El tel
 
 **La llamada es opcional y viene desactivada en instalaciones nuevas.** La instalación normal conserva el dictado manual sin descargar Qwen ni llama.cpp. Si no activas el intermediario, no aparecen el botón del teléfono ni su ajuste en Android. Puedes usar una misma APK con servidores con y sin llamadas.
 
-## Actualizar desde 0.6.0 con llamada
+## Actualizar el puente y la llamada
 
 1. Espera al final de las tareas y cierra las terminales antes de reiniciar el puente. Reiniciarlo interrumpe los procesos de Pi que administra. Conserva la configuración y la firma de Android en `~/.config/pi-mobile/`.
 2. En un clon limpio del servidor, ejecuta desde la raíz:
@@ -18,14 +18,14 @@ La llamada permite hablar con el modelo del chat actual mientras trabaja. El tel
    ```
 
    El instalador conserva la vinculación y los proyectos existentes. Instala el reconocimiento de voz, Qwen y llama.cpp y reinicia el puente. Si **ya se han copiado** los archivos actualizados al servicio y están instalados los modelos, basta con `systemctl --user restart pi-mobile.service`. Reiniciar por sí solo no copia el código del repositorio.
-3. Instala la APK 0.7.0 sobre la anterior **con la misma firma**. Concede acceso al micrófono. En los ajustes de síntesis de voz de Android descarga una voz de español que funcione sin conexión. Prueba primero con auriculares.
+3. Instala la APK 0.9.0 sobre la anterior **con la misma firma**. Concede acceso al micrófono. En los ajustes de síntesis de voz de Android descarga una voz de español que funcione sin conexión. Prueba el altavoz a volumen moderado y compara con auriculares.
 4. Activa Tailscale en ambos dispositivos y abre el chat con el modelo que quieras usar. Pulsa el teléfono junto al micrófono y confirma **Iniciar llamada**. El primer arranque de Qwen tarda varios segundos. No necesitas una clave de API para el intermediario; el modelo principal sigue usando su proveedor habitual.
 
-El instalador de llamada está preparado para Linux x86_64. Reserva unos 1,2 GB de disco para Qwen y llama.cpp, además del espacio para Parakeet y Whisper. En otras arquitecturas el instalador omite el modelo de llamada. Con `--no-voice` no se habilita ni el dictado ni la llamada. Actualiza cada servidor por separado.
+El instalador de llamada está preparado para Linux x86_64. Reserva unos 1,2 GB de disco para Qwen y llama.cpp, además del espacio para Nemotron (~720 MiB) y Whisper Turbo. En otras arquitecturas el instalador omite el modelo de llamada. Con `--no-voice` no se habilita ni el dictado ni la llamada. Actualiza cada servidor por separado.
 
 ## Activar o desactivar solo la llamada
 
-Si ya tienes el puente 0.7.0 con dictado, no hace falta reinstalar Python, Parakeet ni el servidor. Ejecuta **solo una** de las dos alternativas desde la raíz del proyecto cuando no haya trabajos activos.
+Si ya tienes el puente 0.9.0 con dictado, no hace falta reinstalar Python, Nemotron ni el servidor. Para migrar desde Parakeet actualiza primero el puente completo. Ejecuta **solo una** de las dos alternativas desde la raíz del proyecto cuando no haya trabajos activos.
 
 **Activar** (descarga y verifica el modelo si falta):
 
@@ -48,7 +48,9 @@ El puente consulta `~/.config/pi-mobile/call/enabled` al arrancar. La presencia 
 | Prueba | Resultado esperado |
 | --- | --- |
 | Di «Oye, a ver, dime en qué proyecto estamos, sin modificar nada» y haz una pausa. | Aparece una petición en el chat actual. El borrador anterior se conserva. |
-| Mientras Pi responde, di «¿Qué tal vas?». | Se usa el modo de cola seleccionado. **Redirigir ⇄** permite cambiar entre intervenir durante el turno y esperar a que termine. |
+| Con el altavoz al 25 %, 50 % y 75 %, deja leer una respuesta sin hablar. | No debería interrumpirse ni aparecer una petición nueva. Repite con auriculares y al cambiar de ruta. |
+| Di «No cambies el background y revisa el backend sin hacer commit». | El parcial cambia mientras hablas. Tras la pausa se conserva el texto final completo, sin resúmenes de Qwen. Comprueba los términos y las negaciones. |
+| Mientras Pi responde, di «¿Qué tal vas?». | La lectura debe cortarse mientras hablas, sin reanudar el mismo mensaje. Se usa el modo de cola seleccionado. **Redirigir ⇄** permite cambiar entre intervenir durante el turno y esperar a que termine. |
 | Di «Pi, silencio» y espera a ver **En silencio · Micrófono activo**. Di una frase inocua. | No se añade al chat ni al borrador. Pi puede seguir trabajando y la lectura sigue activa. |
 | Di «Pi, escucha» como frase independiente. Espera el cambio de indicador antes de volver a hablar. | Vuelven a admitirse peticiones. La orden de reactivación no se envía al chat. |
 | Di «Pi, deja de leer». | Se corta la lectura actual. Para desactivar también la siguiente, usa el altavoz. |
@@ -61,7 +63,7 @@ El puente consulta `~/.config/pi-mobile/call/enabled` al arrancar. La presencia 
 ## Qué procesa cada componente
 
 ```text
-Micrófono Android → detección de voz y pausa → WSS → Parakeet / Whisper local
+Micrófono Android → Silero y pausa → WSS → Nemotron Streaming en CPU
                                                         ↓ texto
 Controles en Android ← silencio, reactivación, eco ← transcripción
                          ↓ solo frases admitidas
@@ -73,12 +75,13 @@ Controles en Android ← silencio, reactivación, eco ← transcripción
                                       narración → síntesis local Android
 ```
 
-- **Entrada.** `VoiceDetector.kt` analiza audio mono de 16 kHz en bloques de 40 ms. Tras unos 920 ms de pausa termina la frase. No es dictado palabra por palabra. Si hay un minuto sin pausa, se descarta la frase para no enviar una instrucción parcial. La llamada usa el motor rápido aunque el dictado manual esté en modo preciso.
+- **Entrada.** Silero procesa bloques de 32 ms a 16 kHz en Android. Guarda hasta 320 ms previos y cierra tras 480–640 ms de pausa o 1024 ms si detecta un conector final. Sin VAD neuronal se usan energía y 768 ms de pausa. Un minuto sin pausa cancela la frase completa. La llamada usa siempre el motor rápido.
+- **Transporte.** El puente anuncia `voiceStream`. Cada `voice_stream` contiene sesión, UUID, índice y operación: `data` con PCM16LE en base64, `finish` o `cancel`. Los `voice_result` provisionales solo se muestran; nunca se envían a Pi. Solo hay una transcripción simultánea, con límite de 60 s por frase, 120 s por dictado y cola acotada. Los clientes anteriores conservan el binario de frase completa. En dictado rápido ya se transmiten paquetes antes de pulsar ✓; descartar invalida el resultado, no retira lo ya transmitido al servidor privado.
 - **Silencio.** `VoiceCall.kt` procesa primero los controles. Durante el silencio descarta las demás frases antes de enviarlas a Qwen. La app invalida el audio y las decisiones pendientes al silenciar y descarta las respuestas tardías al colgar. No retira peticiones que ya recibió Pi.
 - **Intermediario.** `server/call-agent.mjs` inicia [Qwen3-1.7B Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) con [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13689), tres hilos y 2048 tokens de contexto. Usa un socket Unix privado, sin puerto TCP adicional. Comparte el proceso, no el historial de los chats. Al cabo de cinco minutos sin usar el intermediario se libera. `scripts/call-agent.sh` fija las versiones y verifica las descargas por SHA-256.
-- **Decisión.** Los mensajes `call_prepare` y `call_filter` se correlacionan por petición y sesión. Qwen recibe una sola transcripción, no el repositorio ni las credenciales de Pi. Puede limpiar muletillas y aplicar rectificaciones. Por ejemplo, «Pon el fondo verde, perdón, amarillo» puede quedar en «Pon el fondo amarillo». Se comprueban palabras añadidas, negaciones, cifras y rutas. Una respuesta truncada o inválida requiere aclaración. Si el LLM se cae no hay reenvío automático del texto original.
+- **Decisión.** Los mensajes `call_prepare` y `call_filter` se correlacionan por petición y sesión. Qwen recibe una sola transcripción, no el repositorio ni las credenciales de Pi. La gramática solo admite tres etiquetas. `ENVIAR` autoriza la transcripción íntegra sin reescribirla, `IGNORAR` no genera mensaje y `DUDAR` pide repetir. Se bloquean comandos de consola, atajos y autorizaciones. Una respuesta truncada o inválida requiere aclaración. Si el LLM se cae no hay reenvío automático del texto original.
 - **Contexto real.** Solo el resultado aceptado se envía como `prompt` con `steer` o `followUp`. Ese texto sí entra en el historial y puede salir al proveedor del modelo. El intermediario no abre otra sesión de programación ni ejecuta herramientas.
-- **Salida.** `CallNarrator.kt` lee las frases nuevas y anuncia operaciones completadas. Evita recitar el historial, el razonamiento, bloques de código y salidas de herramientas. `CallAudio.kt` solicita una voz española sin conexión y cancelación de eco cuando el dispositivo la soporta. El reconocimiento y la lectura dependen del ruido, el dispositivo y la voz instalada.
+- **Salida.** `CallNarrator.kt` lee las frases nuevas y anuncia operaciones completadas. Evita recitar el historial, el razonamiento, bloques de código y salidas de herramientas. `CallAudio.kt` solicita una voz española sin conexión y cancelación de eco cuando el dispositivo la soporta. La ruta de comunicación solicita AEC y supresión de ruido; el aviso de filtrado limitado indica que no se pudo verificar AEC o Silero. En Android 11 o posterior con síntesis PCM compatible se reproduce mediante `AudioTrack`. Se compara el micrófono con una referencia circular de hasta 400 ms de PCM reproducido para ignorar eco residual muy correlacionado. La lectura se atenúa a los 96 ms de voz fuerte. Tras 192 ms sostenidos se detiene la lectura sin abortar Pi. Son umbrales, no tiempos acústicos medidos. Con un motor incompatible o Android anterior se usa la reproducción del TTS, sin atenuación. Sin Silero se conserva la interrupción tras transcribir. El eco residual depende del teléfono: no hay un segundo cancelador WebRTC.
 
 ## Diagnóstico
 
@@ -121,6 +124,38 @@ curl --noproxy '*' -fsS --retry 4 --retry-connrefused "$url" | cmp - out/Pi-Mobi
 ```
 
 No publiques en GitHub la URL privada, la APK personalizada, la firma, los tokens, las grabaciones ni los pesos. El repositorio incluye el código y los instaladores para reproducir la versión.
+
+## Prueba aislada de STT incremental
+
+El motor `server/nemotron.py` utiliza [Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) con la [conversión ONNX INT8 de Soniqo](https://huggingface.co/soniqo/Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8). Usa bloques de 320 ms, cachés acústicas y de decodificación por intervención, y detección automática de idioma. La conversión advierte de pérdida de precisión en inglés frente a FP16; hay que comprobar por separado términos técnicos, negaciones y cambios de idioma.
+
+Desde la raíz, con el entorno del dictado, Linux con systemd de usuario y cgroup v2, y muestras **públicas** PCM s16le mono a 16 kHz, sin cabecera, hasta 60 s por archivo:
+
+```bash
+# Pruebas sin pesos, sin red y sin acceso al servicio
+~/.config/pi-mobile/voice/bin/python -B server/test/test_nemotron.py
+# Elegir un directorio de caché privado fuera del repositorio
+bash scripts/nemotron.sh "$HOME/.cache/pi-mobile/nemotron-test" corto.pcm largo.pcm
+```
+
+Si aún no hay pesos en el directorio indicado, descarga unos 720 MiB de pesos y metadatos de una revisión fija y verifica SHA-256. Para evitar una segunda copia en disco, también puedes indicar `"$HOME/.config/pi-mobile/nemotron"` si ya está instalado; en ese caso **no borres ese directorio**. No sube audio. Se puede borrar el directorio de pruebas separado al terminar. El proceso de inferencia se ejecuta sin red IP, con dos hilos, cuota del 180 % de un núcleo, `Nice=10`, máximo de 1350 MiB y sin swap. **Es un proceso adicional** al servicio: reservar margen antes de probar; si se supera el límite la prueba puede terminar sin resultado. El instalador no lo ejecuta ni carga un segundo modelo.
+
+El banco simula paquetes de 80 ms en tiempo real. `rtf` es el tiempo de cálculo dividido por la duración del audio; `tail_ms` mide desde el final programado del audio hasta obtener el texto definitivo, incluido cualquier retraso acumulado. `peak_MiB` es el máximo RSS del proceso hasta ese punto. No incluye Android, red, espera para detectar silencio, Qwen ni Pi. `--text` imprime los resultados para revisar solo con muestras públicas. Una latencia baja no descarta omisiones. Comparar las mismas grabaciones aisladas y concatenadas antes de considerar un cambio de motor.
+
+### Resultado inicial en Intel N100
+
+Prueba exploratoria con los tres primeros clips de [FLEURS en_us, validation](https://huggingface.co/datasets/google/fleurs) y [FLEURS es_419, test](https://huggingface.co/datasets/mteb/fleurs), numerados desde 0. Dos hilos; misma cuota para ambos motores. La referencia Parakeet procesa de golpe tras recibir el último paquete; no se ha extrapolado a duraciones que no se midieron.
+
+| Muestra | Parakeet tras recibir la frase | Nemotron tras el último paquete programado |
+| --- | ---: | ---: |
+| EN0 · 6,54 s | 912 ms | 195 ms |
+| ES0 · 12,84 s | 1807 ms | 274 ms |
+| EN1 · 16,38 s | 2308 ms | 251 ms |
+| ES0 + EN0 + ES2 + EN1 + EN2 · 53,40 s | sin dato | 171 ms |
+
+Nemotron dio RTF 0,43–0,45 y pico RSS de 918 MiB en la serie. La **copia aislada** de Parakeet llegó a 1289 MiB RSS y el límite de memoria detuvo la prueba en el cuarto clip. Nemotron usa más tiempo de cálculo por segundo que Parakeet en los tres clips comunes, pero lo reparte durante el habla. En la concatenación omitió fragmentos enteros entre cambios bruscos de volumen e idioma. Igualando previamente cada clip a un pico de 20000/32768 se recuperó buena parte del texto (128 ms de espera, 933 MiB RSS), todavía con errores. Esa normalización usa el clip completo, no es una solución en directo. No se ha demostrado mejor precisión en español con términos ingleses dentro de la misma frase ni se ha probado con el altavoz.
+
+Después de añadir nivelado acotado por bloque, la misma concatenación sin preprocesar pasó por Node y Python a velocidad real con paquetes de 64 ms, 110 resultados provisionales y ~130 ms hasta el final. Se recuperaron los cinco tramos, con errores de palabras. El proceso de prueba tenía un tope de 1350 MiB sin swap. Es una muestra de laboratorio, no mide el tiempo total de la llamada, ni garantiza precisión en código mixto.
 
 ## Validación
 

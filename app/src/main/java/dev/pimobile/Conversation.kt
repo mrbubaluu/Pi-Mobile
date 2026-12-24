@@ -273,6 +273,10 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
     val mint = Mint
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
         .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
+        if ((vm.recording || vm.transcribing) && vm.voicePreview.isNotBlank()) {
+            Text(vm.voicePreview.takeLast(170), color=Muted, fontSize=15.sp, maxLines=4,
+                modifier=Modifier.padding(horizontal=14.dp, vertical=6.dp))
+        }
         if (vm.recording) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Action(icons.DeleteOutline,"Descartar",Red) {vm.stopRecording(false)}
@@ -290,7 +294,7 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
             if (vm.transcribing) {
                 Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
-                    Text(if(vm.precise) "Whisper Turbo · Transcribiendo…" else "Parakeet · Transcribiendo…",color=Ink,modifier=Modifier.padding(start=10.dp))
+                    Text(if(vm.precise) "Whisper Turbo · Transcribiendo…" else "Finalizando dictado…",color=Ink,modifier=Modifier.padding(start=10.dp))
                 }
             } else {
                 if (vm.attachments.isNotEmpty()) {

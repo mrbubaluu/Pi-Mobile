@@ -1,60 +1,89 @@
-"""One local recognizer per worker. Input is length-prefixed 16 kHz, mono, signed PCM."""
+"""One local recognizer. One length-prefixed PCM16 packet -> one JSON reply."""
 import json
 import os
 from pathlib import Path
 import struct
 import sys
+
 import numpy as np
 
+HOME = Path(os.environ.get('PI_MOBILE_HOME', Path.home()/'.config/pi-mobile'))
+DATA, FINISH, CANCEL, PRECISE = 1, 2, 3, 4
 
-def load():
-    if os.getenv("PI_SPEECH_ENGINE") != "whisper":
+
+def precise(pcm):
+    from faster_whisper import WhisperModel
+    model = WhisperModel(str(HOME/'turbo'), device='cpu', compute_type='int8', cpu_threads=3,
+                         local_files_only=True)
+    audio = np.frombuffer(pcm, '<i2').astype(np.float32)/32768
+    segments, _ = model.transcribe(audio, language='es', beam_size=3, vad_filter=True)
+    return ' '.join(s.text.strip() for s in segments)
+
+
+def main():
+    turbo = '--turbo' in sys.argv
+    if not turbo:
+        from nemotron import Model, Stream, BLOCK
+        model = Model(HOME/'nemotron')
+        Stream(model).feed(bytes(BLOCK * 2), final=True)
+    stream = None
+    total = 0
+    signal = False
+    while header := sys.stdin.buffer.read(4):
+        length, = struct.unpack('<I', header)
+        op, length = length >> 24, length & 0xffffff
+        if length > 3840000 or length % 2:
+            break
+        pcm = sys.stdin.buffer.read(length)
+        if len(pcm) != length:
+            break
         try:
-            import onnx_asr
-            import onnxruntime as ort
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = 3
-            opts.inter_op_num_threads = 1
-            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
-            path = Path(os.environ.get("PI_MOBILE_HOME", Path.home()/".config/pi-mobile"))/"parakeet"
-            model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", path=path, quantization="int8",
-                                        providers=["CPUExecutionProvider"], sess_options=opts)
-            return "Parakeet v3", model.recognize
+            text = ''
+            if pcm and not signal:
+                samples = np.frombuffer(pcm, '<i2')
+                signal = samples.max() > 23 or samples.min() < -23
+                del samples
+            if turbo:
+                if op != PRECISE or length < 8000:
+                    raise ValueError()
+                if signal:
+                    text = precise(pcm)
+            elif op == DATA:
+                total += length
+                if not 0 < length <= 20480 or total > 3840000:
+                    raise ValueError()
+                if stream is None:
+                    stream = Stream(model)
+                for i in range(0, length, BLOCK * 2):
+                    text = stream.feed(pcm[i:i+BLOCK * 2])
+            elif op == FINISH:
+                if stream is None or total < 8000:
+                    raise ValueError()
+                if signal:
+                    text = stream.feed(b'', final=True)
+            elif op == 0:  # complete recording from an older client
+                if length < 8000 or stream is not None:
+                    raise ValueError()
+                if signal:
+                    stream = Stream(model)
+                    for i in range(0, length, BLOCK * 2):
+                        stream.feed(pcm[i:i+BLOCK * 2])
+                    text = stream.feed(b'', final=True)
+            elif op != CANCEL:
+                raise ValueError()
+            if op != DATA:
+                stream, total, signal = None, 0, False
+            elif not signal:
+                text = ''
+            print(json.dumps(dict(text=text.strip())), flush=True)
         except Exception:
-            print("Parakeet no está disponible. Se usará Whisper local.", file=sys.stderr)
-    from faster_whisper import WhisperModel
-    whisper = WhisperModel(os.getenv("WHISPER_MODEL","small"), device="cpu", compute_type="int8",
-                           cpu_threads=3, local_files_only=True)
-    def transcribe(samples):
-        segments, _ = whisper.transcribe(samples, language="es",beam_size=3,vad_filter=True)
-        return " ".join(s.text.strip() for s in segments)
-    return "Whisper", transcribe
+            stream, total, signal = None, 0, False
+            print('{"error":true}', flush=True)
+        finally:
+            del pcm
+        if turbo:
+            break  # release the entire process before warming the fast model again
 
 
-def precise(samples):
-    from faster_whisper import WhisperModel
-    path = Path(os.environ.get("PI_MOBILE_HOME",Path.home()/".config/pi-mobile"))/"turbo"
-    model = WhisperModel(str(path),device="cpu",compute_type="int8",cpu_threads=3,local_files_only=True)
-    return " ".join(s.text.strip() for s in model.transcribe(samples,language="es",beam_size=3,vad_filter=True)[0])
-
-
-engine, recognize = load()
-if "--warm" in sys.argv:
-    recognize(np.zeros(16000,dtype=np.float32))
-while header := sys.stdin.buffer.read(4):
-    length, = struct.unpack("<I",header)
-    quality = bool(length & 0x80000000)
-    length &= 0x7fffffff
-    if not 8000 <= length <= 3840000 or length % 2:
-        break
-    pcm = sys.stdin.buffer.read(length)
-    if len(pcm) != length:
-        break
-    try:
-        samples = np.frombuffer(pcm,dtype="<i2").astype(np.float32)/32768
-        result = (precise if quality else recognize)(samples).strip() if np.max(np.abs(samples)) > 0.0007 else ""
-        print(json.dumps(dict(text=result,engine="Whisper Turbo" if quality else engine)),flush=True)
-    except Exception:
-        print('{"error":true}',flush=True)
-    finally:
-        del pcm, samples
+if __name__ == '__main__':
+    main()

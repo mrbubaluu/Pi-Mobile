@@ -36,7 +36,7 @@ node -e 'const [major,minor]=process.versions.node.split(".").map(Number);proces
   { echo "Se necesita Node.js 22.19 o posterior." >&2; exit 1; }
 root="$HOME/.local/share/pi-mobile"
 mkdir -p "$root/server"
-cp server/{*.mjs,*.py,package*.json} scripts/launcher.sh "$root/server/"
+cp server/package*.json "$root/server/"
 dir="$HOME/.config/pi-mobile"
 scripts/configure.sh "$@"
 if [[ "$(realpath "$(command -v node)")" == /usr/bin/node && -f /usr/include/node/node.h ]]; then
@@ -47,16 +47,18 @@ if [[ "$no_voice" == 0 ]]; then
   if [[ ! -e "$dir/voice/bin/python" ]]; then
     python3 -m venv "$dir/voice"
   fi
-  "$dir/voice/bin/pip" install 'faster-whisper==1.2.1' 'onnx-asr==0.13.0'
-  scripts/parakeet.sh
+  "$dir/voice/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else "El dictado requiere Python 3.10 o posterior")'
+  "$dir/voice/bin/pip" install 'faster-whisper==1.2.1' 'onnxruntime>=1.20,<2' 'numpy>=1.24,<3'
+  scripts/nemotron.sh
   scripts/turbo.sh
-  "$dir/voice/bin/python" -c 'from faster_whisper import WhisperModel; WhisperModel("small",device="cpu",compute_type="int8")'
 fi
 if (( with_call )); then
   scripts/call-agent.sh
 elif (( no_call )); then
   scripts/call-agent.sh --disable
 fi
+# Publish the new worker protocol only after the recognizer is installed and verified.
+cp server/{*.mjs,*.py} scripts/launcher.sh "$root/server/"
 node_dir="$(dirname "$(command -v node)")"
 pi_dir="$(dirname "$(command -v pi)")"
 mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/bin"

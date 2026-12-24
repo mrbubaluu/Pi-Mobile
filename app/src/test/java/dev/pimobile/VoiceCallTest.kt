@@ -11,6 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 internal class FakeCallAudio : CallAudio {
+    override var probability: Float? = null
     lateinit var frame: (ShortArray) -> Unit
     val spoken = mutableListOf<String>()
     var done: ((Boolean) -> Unit)? = null
@@ -70,6 +71,73 @@ class VoiceCallTest {
     }
     private fun answer(text: String) = receive(JSONObject().put("type","transcript").put("text",text))
     private fun patch(json: String) = receive(JSONObject("""{"type":"patch","rows":[$json]}"""))
+
+    @Test fun echoGateMatchesDelayedAttenuatedPlaybackButNotUnrelatedSamples() {
+        val random = java.util.Random(42)
+        val far = ShortArray(8200) { (random.nextInt(24000) - 12000).toShort() }
+        val pcm = java.nio.ByteBuffer.allocate(far.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        pcm.asShortBuffer().put(far)
+        val ref = PlaybackReference()
+        ref.written(pcm.array(), 0, 10000, 16000, 2)
+        ref.written(pcm.array(), 10000, pcm.capacity()-10000, 16000, 2)
+        val echo = ShortArray(512) { (far[4560 + it] / 5).toShort() }
+        assertTrue(ref.matches(echo))
+        assertFalse(ref.matches(far.copyOfRange(0,512)))
+        assertFalse(ref.matches(ShortArray(512)))
+        ref.reset()
+        assertFalse(ref.matches(echo))
+    }
+
+    @Test fun streamingBargeInAndOnlyFinalPassesToFilter() {
+        vm.endCall()
+        vm.voiceStream = true
+        val mic = FakeCallAudio()
+        vm.startCall(mic)
+        receive(wire.last())
+        patch("""{"id":"a","role":"assistant","running":true,"text":"Voy a cambiar el fondo. Después"}""")
+        assertTrue(vm.call!!.speaking)
+        mic.probability = .96f
+        repeat(5) { mic.frame(ShortArray(512) { 900 }) }
+        assertTrue(vm.call!!.speaking)
+        mic.frame(ShortArray(512) { 900 })
+        assertFalse(vm.call!!.speaking)
+        assertNull(mic.done)
+        val packet = wire.first { it.str("type") == "voice_stream" }
+        assertEquals("data",packet.str("op"))
+        assertEquals(0,packet.getInt("index"))
+        val result = JSONObject().put("type","voice_result").put("session","actual")
+            .put("request",packet.str("request")).put("text","No cambies el fondo")
+        receive(result)
+        assertEquals("No cambies el fondo",vm.voicePreview)
+        assertFalse(wire.any { it.str("type") in setOf("abort","call_filter","prompt") })
+        mic.probability = .01f
+        repeat(22) { mic.frame(ShortArray(512)) }
+        assertEquals("finish",wire.last().str("op"))
+        receive(result.put("final",true))
+        receive(result)
+        assertEquals(1,wire.count { it.str("type") == "call_filter" })
+        assertEquals("",vm.voicePreview)
+        patch("""{"id":"a","role":"assistant","text":"Voy a cambiar el fondo. Después lo probaré."}""")
+        assertEquals(1,mic.spoken.size)
+        assertTrue(prompts.isEmpty())
+        assertEquals("Borrador previo",vm.draft)
+    }
+
+    @Test fun cancelStreamOnMuteAndIgnoreStaleResults() {
+        vm.endCall()
+        vm.voiceStream = true
+        val mic = FakeCallAudio()
+        vm.startCall(mic)
+        repeat(10) { mic.frame(ShortArray(512) { 900 }) }
+        val request = wire.last().str("request")
+        vm.call!!.setMuted(true)
+        assertEquals("cancel",wire.last().str("op"))
+        vm.call!!.setMuted(false)
+        receive(JSONObject().put("type","voice_result").put("request",request).put("session","actual")
+            .put("text","No enviar").put("final",true))
+        assertTrue(wire.none { it.str("type") == "call_filter" })
+        assertEquals("Borrador previo",vm.draft)
+    }
 
     @Test fun activeSessionAndPrivateMute() {
         val call = vm.call!!

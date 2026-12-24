@@ -48,6 +48,15 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     }
     var pickServer by mutableStateOf(false)
     var voiceAvailable by mutableStateOf(true)
+    internal var voiceStream by mutableStateOf(false)
+    internal var voicePreview by mutableStateOf("")
+    internal var speech: SpeechPipe? = null
+        private set
+    internal fun sendVoicePacket(msg: JSONObject): Boolean {
+        val ws = socket ?: return false
+        if (!ready || msg.str("session") != current || (ws.queueSize() > 200000 && msg.str("op") != "cancel")) return false
+        return ws.send(msg.toString())
+    }
     var callAgentAvailable by mutableStateOf(false)
     var chatImagesAvailable by mutableStateOf(false)
         private set
@@ -139,6 +148,9 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
 
     fun connect(code:String = "") {
         endCall()
+        stopRecording(false)
+        transcribing = false
+        voiceStream = false
         audioOwner = null
         retry?.cancel()
         socket?.cancel()
@@ -174,6 +186,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         viewModelScope.launch {
             if (ws !== socket) return@launch
             endCall()
+            stopRecording(false)
             audioOwner = null
             socket = null
             ready = false
@@ -467,6 +480,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             "welcome" -> {
                 terminalFrames=msg.optBoolean("terminalFrames")
                 voiceAvailable=msg.optBoolean("voice",true)
+                voiceStream=msg.optBoolean("voiceStream")
                 callAgentAvailable=msg.optBoolean("callAgent")
                 chatImagesAvailable=msg.optBoolean("chatImages")
                 if (msg.has("token")) {
@@ -514,6 +528,8 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                 terminalConnection++
                 val next = msg.getJSONObject("state")
                 if (current != next.str("id")) {
+                    stopRecording(false)
+                    transcribing = false
                     if(project!=next.str("project")) workspace=ProjectBrowser(this)
                     drafts[current] = draft
                     draft = drafts[next.str("id")].orEmpty()
@@ -547,6 +563,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             }
             "state" -> {
                 val next = msg.getJSONObject("state")
+                if (current != next.str("id")) {
+                    stopRecording(false)
+                    transcribing = false
+                }
                 if (current != next.str("id") || next.optBoolean("native") || next.optBoolean("terminalLocked") || next.optBoolean("bash")) endCall()
                 state = next
                 state.optJSONObject("stats")?.let {stats=it}
@@ -599,9 +619,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             "get_tree" -> tree = msg.objects("entries")
             "export_html" -> notice = "HTML guardado en " + msg.str("path")
             "call_prepare", "call_filter" -> if (msg.str("session") == current) call?.decision(msg)
+            "voice_result" -> speech?.receive(msg)
             "transcript" -> {
                 if (audioOwner != null) finishCallAudio(msg.str("text"))
-                else if (transcribing) {
+                else if (transcribing && speech == null) {
                     transcribing = false
                     draft = (draft + " " + msg.str("text")).trim()
                 }
@@ -609,6 +630,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             "draft" -> draft = msg.str("text")
             "notice" -> notice = msg.str("text")
             "error" -> {
+                if (msg.str("action") == "voice_stream") { speech?.receive(msg); return }
                 starting=false
                 if(msg.str("action") in listOf("admin","provider_key","provider_logout","provider_add","preference","oauth_begin","oauth_answer")) {
                     saving=false
@@ -651,6 +673,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         if (audioOwner != null) { notice = "Espera al final del último audio"; return }
         val agent = VoiceCall(this, audio)
         call = agent
+        speech = if (voiceStream) SpeechPipe(this, agent) else null
         agent.start(viewModelScope)
     }
     internal fun callAudio(agent: VoiceCall, pcm: ByteArray): Boolean {
@@ -667,13 +690,18 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     }
     fun endCall() {
         val agent = call ?: return
+        speech?.close()
+        speech = null
         call = null
         agent.close()
     }
     fun record() {
         if (!ready || call != null || recorder != null || transcribing) return
         if (audioOwner != null) { notice = "Espera al final del último audio"; return }
-        val mic = Recorder()
+        val high = precise
+        val pipe = if (voiceStream && !high) SpeechPipe(this, null) else null
+        val mic = Recorder(streaming = pipe != null)
+        speech = pipe
         recorder = mic
         recording = true
         seconds = 0
@@ -681,9 +709,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         viewModelScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    mic.record { time, peak ->
+                    mic.record { time, peak, packet ->
                         viewModelScope.launch {
                             if (mic === recorder) {
+                                pipe?.append(packet)
                                 seconds = time
                                 if (levels.size >= 32) levels.removeAt(0)
                                 levels.add(peak)
@@ -696,10 +725,15 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             recorder = null
             recording = false
             val data = result.getOrNull()
-            if (data == null) notice = "No se pudo usar el micrófono"
-            else if (data.size < 8000) notice = "Grabación demasiado corta"
-            else {
-                send("voice_mode","precise" to precise)
+            if (data == null || mic.byteCount < 8000) {
+                pipe?.close()
+                speech = null
+                notice = if (data == null) "No se pudo usar el micrófono" else "Grabación demasiado corta"
+            } else if (pipe != null) {
+                transcribing = true
+                pipe.append(byteArrayOf(), final = true)
+            } else {
+                send("voice_mode","precise" to high)
                 if (socket?.send(data.toByteString()) == true) transcribing = true
                 else notice = "No se ha podido transmitir el audio"
             }
@@ -707,7 +741,15 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     }
     fun stopRecording(keep:Boolean) {
         recorder?.stop()
-        if (!keep) { recorder = null; recording = false }
+        if (!keep) {
+            recorder = null
+            recording = false
+            if (call == null) {
+                if (speech != null) transcribing = false
+                speech?.close()
+                speech = null
+            }
+        }
     }
     fun deactivate() {
         endCall()

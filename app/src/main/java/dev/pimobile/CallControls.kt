@@ -22,7 +22,7 @@ import kotlinx.coroutines.delay
 fun CallConfirmation(vm: Chat, dismiss: () -> Unit, accept: () -> Unit) {
     AlertDialog(onDismissRequest=dismiss, containerColor=Surface,
         title={ Text("Llamar a Pi") },
-        text={ Text("Qwen local filtra y reformula cada frase. Las peticiones se envían a ${vm.model} en este chat sin revisión previa.\n\n" +
+        text={ Text("Qwen local decide qué frases van dirigidas a Pi. Las peticiones se envían a ${vm.model} en este chat sin revisión previa.\n\n" +
             "Di «Pi, silencio» para pausar los envíos y «Pi, escucha» para volver. Incluso en silencio, el micrófono sigue activo y ${vm.server.name} transcribe localmente para detectar la orden.\n\n" +
             "Usa auriculares para evitar eco. Al salir de la app se corta la llamada, no el trabajo de Pi.") },
         confirmButton={ Button(onClick=accept) { Text("Iniciar llamada") } },
@@ -90,6 +90,10 @@ fun CallControls(vm: Chat, call: VoiceCall) {
         .background(Surface,RoundedCornerShape(28.dp)).padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         Text(if (call.muted) "Di «Pi, escucha» para volver" else "Di «Pi, silencio» para pausar los envíos",
             color=Muted,fontSize=13.sp)
+        if (!call.muted && vm.voicePreview.isNotBlank()) Text(vm.voicePreview.takeLast(160),
+            color=Ink,fontSize=14.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+        if (call.limitedAudio && !call.voiceMissing) Text("Filtrado de voz limitado. Si hay eco, usa auriculares.",
+            color=Muted,fontSize=12.sp)
         if (call.voiceMissing) Text("Sin lectura. Instala una voz de español sin conexión en Android.",
             color=Red,fontSize=13.sp,modifier=Modifier.padding(6.dp))
         Row(Modifier.fillMaxWidth().padding(top=8.dp), horizontalArrangement=Arrangement.SpaceEvenly,

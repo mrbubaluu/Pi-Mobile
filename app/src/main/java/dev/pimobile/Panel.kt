@@ -164,7 +164,7 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
                         if(vm.voiceAvailable) {
                             Section("Dictado local")
                             Group {
-                                Option(icons.MicNone,"Rápido","Parakeet v3 · Detección automática",!vm.precise) { vm.voiceQuality(false) }
+                                Option(icons.MicNone,"Rápido",if (vm.voiceStream) "Nemotron · En directo" else "Detección automática",!vm.precise) { vm.voiceQuality(false) }
                                 Option(icons.RecordVoiceOver,"Mayor precisión","Whisper Turbo · Español · Requiere más tiempo",vm.precise) { vm.voiceQuality(true) }
                                 if (vm.callAgentAvailable) {
                                     Toggle("Mostrar botón de llamada",vm.showCallButton,vm::displayCallButton)

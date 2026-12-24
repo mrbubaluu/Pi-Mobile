@@ -97,7 +97,9 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   const provider = {baseUrl:'http://127.0.0.1:'+model.address().port+'/v1',api:'openai-completions',apiKey:'local',models:[{id:'fixture',input:['text','image']}]};
   writeFileSync(join(agentDir,'models.json'),JSON.stringify({providers:{fixture:provider}}));
   const port = 28000+Math.floor(Math.random()*20000);
-  const config = {projects,agentDir,pi:'pi',args:['--provider','fixture','--model','fixture','--no-context-files','--no-extensions'],host:'127.0.0.1',port};
+  const python=join(dir,'voice-fixture');
+  writeFileSync(python,readFileSync(new URL('./voice.fixture',import.meta.url)),{mode:0o700});
+  const config = {projects,agentDir,python,pi:'pi',args:['--provider','fixture','--model','fixture','--no-context-files','--no-extensions'],host:'127.0.0.1',port};
   writeFileSync(join(dir,'config.json'),JSON.stringify(config));
   execFileSync('openssl',['req','-new','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes',
     '-keyout','private.key','-out','cert.pem','-days','1','-subj','/CN=test','-addext','subjectAltName=IP:127.0.0.1'],{cwd:dir,stdio:'ignore'});
@@ -133,7 +135,8 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws=await connect();
   const code = new Access(dir).issue();
   ws.sendMsg('auth',{code});
-  const {token,completionCursor,chatImages}=await ws.next('welcome');
+  const {token,completionCursor,chatImages,voiceStream}=await ws.next('welcome');
+  assert.equal(voiceStream,true);
   assert.equal(chatImages,true);
   const getCompletions=(cursor,token)=>new Promise((resolve,reject)=>{
     get(`https://127.0.0.1:${port}/v1/completions?after=${cursor}`,{
@@ -150,6 +153,12 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws.sendMsg('open',{project:'lab'});
   const initial=(await ws.next('snapshot')).state;
   const session=initial.id;
+  const stream={session,request:crypto.randomUUID(),mode:'dictation'};
+  ws.sendMsg('voice_stream',{...stream,index:0,op:'data',pcm:Buffer.alloc(4096,65).toString('base64')});
+  assert.deepEqual(await ws.next('voice_result'),{type:'voice_result',session,request:stream.request,text:'A',final:false});
+  ws.sendMsg('voice_stream',{...stream,index:1,op:'data',pcm:Buffer.alloc(4096,66).toString('base64')});
+  ws.sendMsg('voice_stream',{...stream,index:2,op:'finish'});
+  assert.deepEqual(await ws.next('voice_result',m=>m.final),{type:'voice_result',session,request:stream.request,text:'AB',final:true});
   assert.equal(initial.stats.cost,0);
   assert.ok(initial.stats.contextUsage.contextWindow>0);
   assert.equal(initial.stats.sessionFile,undefined);

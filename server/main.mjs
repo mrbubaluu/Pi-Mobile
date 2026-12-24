@@ -7,7 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { Access } from './auth.mjs';
 import { catalog, uuid } from './catalog.mjs';
 import { Session } from './session.mjs';
-import { transcribe, warmVoice, stopVoice } from './voice.mjs';
+import { transcribe, warmVoice, stopVoice, voiceStream } from './voice.mjs';
 import { CallAgent } from './call-agent.mjs';
 import { admin, adminActions, detachAdmin } from './admin.mjs';
 import { projectDirectory } from './projects.mjs';
@@ -115,6 +115,7 @@ async function open(ws, {project,id}) {
       return;
     }
     if (ws.readyState !== WebSocket.OPEN) return;
+    ws.speech?.abort();
     ws.session?.clients.delete(ws);
     ws.session = session;
     session.clients.add(ws);
@@ -129,6 +130,7 @@ wss.on('connection', ws => {
   const timer = setTimeout(()=>ws.terminate(), 12000);
   ws.on('close', ()=>{
     clearTimeout(timer);
+    ws.speech?.abort();
     detachAdmin(ws);
     ws.session?.terminal?.detach(ws);
     ws.session?.clients.delete(ws);
@@ -148,7 +150,7 @@ wss.on('connection', ws => {
         ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
         clearTimeout(timer);
         ws.deliver({type:'welcome', ...auth, ...projectList(),completionCursor:completions.cursor,
-          terminalFrames:true,chatImages:true,voice:!!config.python,callAgent:!!callAgent?.available});
+          terminalFrames:true,chatImages:true,voice:!!config.python,voiceStream:!!config.python,callAgent:!!callAgent?.available});
         return;
       }
       if (binary) {
@@ -180,6 +182,7 @@ wss.on('connection', ws => {
       if (msg.type === 'list') return ws.deliver({type:'list',sessions:await listing()});
       if (msg.type === 'open') return await open(ws,msg);
       if (!ws.session || msg.session !== ws.session.id) throw Error('La conversación ha cambiado');
+      if (msg.type==='voice_stream') return voiceStream(config.python,ws,msg);
       if (msg.type==='call_prepare' || msg.type==='call_filter') {
         if (!callAgent?.available) throw Error('Instala el intermediario local de llamada');
         if (typeof msg.request!=='string' || msg.request.length>80) throw Error('Identificador no válido');
