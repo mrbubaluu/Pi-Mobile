@@ -1,6 +1,6 @@
 # Pi Mobile
 
-**0.7.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
+**0.7.1 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
 
 Controla Pi en tus servidores desde un chat de Android. Puedes dictar en español, [activar la llamada opcional con un LLM local](docs/voz/llamada.md), seguir herramientas mientras se ejecutan, revisar el código y los cambios de Git, consultar el consumo del proveedor o abrir una terminal real. Una misma APK admite varios servidores de Tailscale y cada servidor puede autorizar varios móviles por separado.
 
@@ -208,7 +208,7 @@ En **+ → Explorador de archivos**, `/ide` o `/files`, pulsa las flechas para e
   <img src="docs/capturas/subscription.png" width="30%" alt="Ejemplo de cuotas de cinco horas y semanal">
 </p>
 
-- **Respuestas de Pi.** Al terminar la respuesta, los bloques de código, texto delimitado y citas tienen su propio botón **Copiar**. Se copia el contenido del bloque, sin los delimitadores Markdown ni la explicación. El icono en la cabecera de la respuesta copia el mensaje completo. El texto normal se puede seleccionar con una pulsación larga.
+- **Respuestas de Pi.** Al terminar la respuesta, los bloques de código, texto delimitado y citas tienen su propio botón **Copiar**. Se copia el contenido del bloque, sin los delimitadores Markdown ni la explicación. El icono en la cabecera de la respuesta copia el mensaje completo. El texto normal se puede seleccionar con una pulsación larga para copiarlo. Toca un enlace Markdown o una URL `http://` o `https://` en texto plano para abrirlo.
 - **Fragmentos.** Toca el icono de selección de un bloque o la acción **Seleccionar texto** en el visor de archivos y diffs. Arrastra los extremos sobre el fragmento y toca **Copiar selección**. La opción **Copiar todo** sigue disponible.
 - **Bash y Pi interactivo.** Mantén pulsada una palabra para seleccionarla o pulsa el icono de copia de la cabecera. La vista congela el contenido visible para que puedas ajustar la selección aunque sigan llegando datos. La copia une las líneas que continuaban por falta de ancho y conserva los saltos reales. Evita copiar credenciales al portapapeles.
 
@@ -235,7 +235,8 @@ El puente solicita los datos de cuota a direcciones fijas del proveedor usando l
 | --- | --- |
 | Nombre del modelo | Seleccionar entre los modelos de Pi y ajustar el razonamiento si el proveedor lo permite. |
 | Menú | Buscar por nombre o proyecto, reanudar una sesión de Pi o empezar otra en una carpeta configurada. |
-| Tarjetas del chat | Ver texto incremental, Markdown al terminar, razonamiento que Pi exponga, argumentos, cambios, salida parcial, errores y resultado. Copiar respuestas y salidas. |
+| Avisos de chat terminado | Si se activan, Android avisa cuando Pi acaba un turno en otro chat o mientras la app no está visible. El aviso muestra un extracto de la respuesta y abre la conversación. |
+| Tarjetas del chat | Ver texto incremental, Markdown al terminar, razonamiento que Pi exponga, argumentos, cambios, salida parcial, errores y resultado. Abrir enlaces y copiar respuestas y salidas. Al final del chat se siguen los mensajes nuevos; al subir para leer el historial, la vista se queda donde está. |
 | Cuadrado de parada | Interrumpir el turno, el reintento o el comando en ejecución. |
 | Redirigir o poner en cola | Cambiar el rumbo durante el turno o esperar a que el agente termine. Las colas se pueden entregar juntas o mensaje a mensaje. |
 | Terminal en la cabecera | Entrar en la TUI de Pi o abrir Bash en la carpeta del proyecto. |
@@ -282,7 +283,7 @@ Cada sesión admite una terminal a la vez, reservada al dispositivo que la abri�
 
 <img src="docs/capturas/call.png" width="260" alt="Llamada en silencio con Pi trabajando en el chat actual">
 
-El botón del **teléfono** abre una llamada en el chat actual, también si Pi ya está trabajando. **No hay revisión antes de enviar**: habla en frases y deja una pausa de aproximadamente un segundo. Qwen interpreta la transcripción antes de enviar la petición al modelo elegido en ese chat sin tocar tu borrador. Durante un turno, toca **Redirigir ⇄** para alternar entre dar indicaciones ahora y ponerlas en cola. Las solicitudes de autorización se resuelven en pantalla, no por voz.
+El botón del **teléfono** abre una llamada en el chat actual, también si Pi ya está trabajando. **No hay revisión antes de enviar**: habla en frases y deja una pausa de aproximadamente un segundo. Qwen interpreta la transcripción antes de enviar la petición al modelo elegido en ese chat sin tocar tu borrador. Durante un turno, toca **Redirigir ⇄** para alternar entre dar indicaciones ahora y ponerlas en cola. Las solicitudes de autorización se resuelven en pantalla, no por voz. La burbuja de la llamada muestra qué está activo: el micrófono, la transcripción local, Qwen, el modelo del chat o la voz de Pi.
 
 | Control | Efecto |
 | --- | --- |
@@ -354,11 +355,19 @@ systemctl --user disable --now pi-mobile.service
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
 
+Pi Mobile 0.7.1 corrige los enlaces del chat y el seguimiento de mensajes, añade el indicador de llamada y permite recibir notificaciones de turnos terminados. Actualiza la APK con la misma firma. Para los avisos, actualiza también el puente con el instalador, conservando tus opciones de voz.
+
 Pi Mobile 0.7.0 añade la llamada opcional. Para usarla, actualiza también el puente con `scripts/install.sh --server-only --with-call` en un servidor con voz. Un puente anterior conserva el dictado manual, pero no puede filtrar llamadas.
 
 Pi Mobile 0.6.0 incorporó selección de texto, copia por bloque, métricas de sesión y Bash en una unidad de usuario. La versión 0.5.0 incorporó la creación de proyectos. Actualiza el puente y su unidad de systemd en cada equipo con el instalador para activar todas las funciones.
 
 Desde la versión 0.4.0, Pi Mobile adapta el registro de modelos, OAuth, las respuestas de herramientas y la cola a Pi 1.11.0. El chat espera el evento `agent_settled` para dar un turno por terminado. Los niveles de razonamiento proceden del modelo activo. Los comandos nativos se obtienen del Pi instalado. Las integraciones están descritas en la documentación de [RPC](https://docs.earendil.com/pi/latest/rpc), [eventos JSON](https://docs.earendil.com/pi/latest/json) y [ajustes](https://docs.earendil.com/pi/latest/settings). Si cambias de versión, repite las pruebas. Algunos módulos internos del paquete npm pueden cambiar.
+
+### Avisos de chats terminados
+
+En **Opciones de Pi → Conversación**, activa **Avisar cuando termine un chat** para cada servidor que quieras seguir. En Android 13 o posterior, concede el permiso de notificaciones. Solo se avisa al terminar el turno completo, no por cada herramienta ni mientras estás viendo ese mismo chat. En la pantalla bloqueada el aviso usa una vista pública sin el extracto, según los ajustes del dispositivo.
+
+Con el puente conectado, el aviso llega al momento. Si Android cierra el proceso, intenta recuperarlo en segundo plano mediante Tailscale, sin Google ni otros servicios externos. La comprobación periódica es de 15 minutos como mínimo y Android puede retrasarla; tras **Forzar detención**, no vuelve a ejecutarse hasta abrir la app. El puente guarda hasta 128 avisos recientes (recuperables durante 24 horas). Los servidores vinculados que no están seleccionados se consultan en segundo plano.
 
 ## Compilar la APK
 
