@@ -38,7 +38,7 @@ private val titles = mapOf(
     "chats" to "Conversaciones", "models" to "Modelo", "projects" to "Proyectos", "settings" to "Opciones de Pi",
     "commands" to "Acciones y comandos", "stats" to "Uso de la sesión", "thinking" to "Razonamiento",
     "queue" to "Cola de mensajes", "fork" to "Crear una rama", "tree" to "Árbol de sesión",
-    "usage" to "Uso y créditos", "providers" to "Proveedores", "preferences" to "Ajustes de Pi", "native" to "Modo nativo"
+    "usage" to "Uso y créditos", "theme" to "Tema", "providers" to "Proveedores", "preferences" to "Ajustes de Pi", "native" to "Modo nativo"
 )
 
 @Composable
@@ -82,8 +82,8 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
         else -> ""
     }
     Page(titles[page].orEmpty(),back,if(vm.path.isNotEmpty()) close else null) {
-        if(vm.manageError.isNotBlank() && vm.dialog.isEmpty()) Text(vm.manageError,color=Red,modifier=Modifier.padding(12.dp))
-        if(vm.changedSettings) {
+        if(page!="theme" && vm.manageError.isNotBlank() && vm.dialog.isEmpty()) Text(vm.manageError,color=Red,modifier=Modifier.padding(12.dp))
+        if(page!="theme" && vm.changedSettings) {
             Option(icons.Refresh,"Recargar Pi","Aplicar cambios en este chat",tone=Mint) {vm.reloadPi()}
         }
         if(search.isNotBlank()) Search(search,query){query=it}
@@ -145,6 +145,7 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
                             Option(icons.Dns,"Servidores",vm.server.name+" · "+vm.server.host){vm.pickServer=true}
                             Option(icons.Terminal,"Modo nativo","Pi o Bash en "+vm.project,tone=Mint){vm.show("native")}
                             ProjectLinks(vm)
+                            Option(icons.Palette,"Tema","Apariencia, color de ayuda y avatar de llamada"){vm.show("theme")}
                         }
                         Section("Agente")
                         Group {
@@ -167,7 +168,6 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
                                 Option(icons.RecordVoiceOver,"Mayor precisión","Whisper Turbo · Español · Requiere más tiempo",vm.precise) { vm.voiceQuality(true) }
                                 if (vm.callAgentAvailable) {
                                     Toggle("Mostrar botón de llamada",vm.showCallButton,vm::displayCallButton)
-                                    Option(icons.Palette,"Avatar de llamada","Elegir un avatar o importar un GIF",click=editAvatar)
                                 }
                             }
                         }
@@ -194,6 +194,7 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
                         }
                     }
                 }
+                "theme" -> item { ThemeOptions(editAvatar) }
                 "queue" -> {
                     item {
                         Section("Si Pi está trabajando")

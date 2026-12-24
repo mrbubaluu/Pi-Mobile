@@ -37,27 +37,57 @@ class CallAvatarLibraryTest {
         val library = CallAvatarLibrary(context)
         val bytes = avatarGifFixture()
         provide(bytes)
-        val added = library.importGif(source)
+        val draft = library.prepareGif(source)
+        assertTrue(library.gifs.isEmpty())
+        assertTrue(draft.file.exists())
+        val added = library.saveGif(draft, AvatarCrop(2f, .3f, .6f))
+        assertFalse(draft.file.exists())
+        assertEquals(AvatarCrop(2f, .3f, .6f), added.crop)
         val file = checkNotNull(added.gif)
         assertEquals(CallAvatarPresets.first(), library.selected)
         assertArrayEquals(bytes, file.readBytes())
         assertTrue(file.parentFile == folder)
         provide(byteArrayOf()) // Only the private copy is needed once imported.
-        val drawable = loadAvatarGif(context, file, edge = 100, animate = true) as AnimatedImageDrawable
+        val drawable = loadAvatarGif(context, file, edge = 100, animate = true).drawable as AnimatedImageDrawable
         assertEquals(AnimatedImageDrawable.REPEAT_INFINITE, drawable.repeatCount)
         assertEquals(8, drawable.intrinsicWidth)
-        assertTrue(loadAvatarGif(context, file, edge = 100, animate = false) is BitmapDrawable)
+        assertTrue(loadAvatarGif(context, file, edge = 100, animate = false).drawable is BitmapDrawable)
 
         library.select(added.id)
         val restored = CallAvatarLibrary(context)
         assertEquals(added, restored.selected)
         assertEquals(listOf(added), restored.gifs)
-        restored.delete(added)
+        assertTrue(restored.delete(added))
         assertFalse(file.exists())
         assertEquals(CallAvatarPresets.first(), CallAvatarLibrary(context).selected)
         assertTrue(CallAvatarLibrary(context).gifs.isEmpty())
         restored.select(ChatOnlyAvatar.id)
         assertEquals(ChatOnlyAvatar, CallAvatarLibrary(context).selected)
+    }
+
+    @Test fun discardingACropDoesNotImportTheGif() = runBlocking {
+        val library = CallAvatarLibrary(context)
+        provide(avatarGifFixture())
+        val draft = library.prepareGif(source)
+        draft.discard()
+        assertFalse(draft.file.exists())
+        assertTrue(CallAvatarLibrary(context).gifs.isEmpty())
+        assertTrue(folder.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun legacyGifWithNoCropCanStillBeDeleted() {
+        folder.mkdirs()
+        val id = "ecb4f114-c2f3-4f23-b2c5-b3c22ce16c2f"
+        val file = File(folder, "$id.gif")
+        file.writeBytes(avatarGifFixture())
+        context.getSharedPreferences("call-avatars", Context.MODE_PRIVATE).edit()
+            .putString("gifs", """[{"id":"$id","name":"Viejo"}]""").putString("selected", id).apply()
+        val library = CallAvatarLibrary(context)
+        assertEquals(id, library.selected.id)
+        assertNull(library.selected.crop)
+        assertTrue(library.delete(library.selected))
+        assertFalse(file.exists())
+        assertEquals(CallAvatarPresets.first(), CallAvatarLibrary(context).selected)
     }
 
     @Test fun invalidAndOversizedImportsDoNotLeaveFiles() = runBlocking {
@@ -69,8 +99,9 @@ class CallAvatarLibraryTest {
             avatarGifFixture().apply { this[6] = 0x10; this[7] = 0x04 } // 1040px canvas
         )) {
             provide(bytes)
-            assertTrue(runCatching { library.importGif(source) }.exceptionOrNull() is AvatarImportException)
+            assertTrue(runCatching { library.prepareGif(source) }.exceptionOrNull() is AvatarImportException)
             assertTrue(folder.listFiles().orEmpty().isEmpty())
+            assertFalse(context.cacheDir.listFiles().orEmpty().any { it.name.startsWith("avatar-") && it.name.endsWith(".part") })
         }
         assertTrue(library.gifs.isEmpty())
     }

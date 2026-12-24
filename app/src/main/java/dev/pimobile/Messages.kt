@@ -94,7 +94,7 @@ fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
 fun UserRow(text:String, images:@Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
         Column(Modifier.fillMaxWidth(.87f).wrapContentWidth(Alignment.End)
-            .background(Color(0xFF252525),RoundedCornerShape(22.dp,22.dp,5.dp,22.dp))
+            .background(Raised,RoundedCornerShape(22.dp,22.dp,5.dp,22.dp))
             .padding(horizontal=16.dp,vertical=12.dp)) {
             if (text.isNotBlank()) SelectableProse(text,Ink,16.sp,23.sp)
             images()
@@ -293,16 +293,17 @@ private fun SelectableProse(text:String,color:Color,size:TextUnit,lineHeight:Tex
 @Composable
 private fun LinkedTextView(content:Spanned,color:Color,size:TextUnit,modifier:Modifier,
     lineHeight:TextUnit?=null,renderer:Markwon?=null,monospace:Boolean=false) {
+    val linkColor = Mint.toArgb()
     AndroidView(modifier=modifier,factory={context->
         TextView(context).apply {
             includeFontPadding=false
-            setLinkTextColor(Mint.toArgb())
             setTextIsSelectable(true)
             movementMethod=ChatLinkMovement(context)
         }
     },update={view->
         view.textSize=size.value
         view.setTextColor(color.toArgb())
+        view.setLinkTextColor(linkColor)
         if(monospace) view.typeface=android.graphics.Typeface.MONOSPACE
         if(lineHeight==null) view.setLineSpacing(0f,1.18f)
         else {

@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -43,6 +45,9 @@ internal fun CallAvatarEditor(library: CallAvatarLibrary, inCall: Boolean, close
     var choice by rememberSaveable { mutableStateOf(library.selected.id) }
     val avatar = library.avatar(choice)
     var importing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf<PreparedAvatarGif?>(null) }
+    var managing by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { draft?.discard() } }
     var error by rememberSaveable { mutableStateOf("") }
     var remove by remember { mutableStateOf<CallAvatar?>(null) }
     val scope = rememberCoroutineScope()
@@ -53,8 +58,7 @@ internal fun CallAvatarEditor(library: CallAvatarLibrary, inCall: Boolean, close
             error = ""
             scope.launch {
                 try {
-                    choice = library.importGif(uri).id
-                    grid.scrollToItem(0)
+                    draft = library.prepareGif(uri)
                 } catch (e: CancellationException) { throw e }
                 catch (e: AvatarImportException) { error = e.message.orEmpty() }
                 catch (_: Exception) { error = "No se pudo importar el GIF." }
@@ -62,21 +66,45 @@ internal fun CallAvatarEditor(library: CallAvatarLibrary, inCall: Boolean, close
             }
         }
     }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val prepared = draft
+    val back = {
+        when {
+            prepared != null -> { prepared.discard(); draft = null; error = "" }
+            managing -> { managing = false; error = "" }
+            else -> close()
+        }
+    }
+    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Bg).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 550.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BubbleButton(icons.Close, "Cerrar editor de avatar", click = close)
-                    Text("Avatar de llamada", Modifier.weight(1f).padding(horizontal = 8.dp), color = Ink,
+                    val subpage = prepared != null || managing
+                    BubbleButton(if (subpage) icons.ChevronLeft else icons.Close,
+                        if (subpage) "Volver a la galería" else "Cerrar editor de avatar", click = back)
+                    Text(when {
+                        prepared != null -> "Recorte circular"
+                        managing -> "Administrar avatares"
+                        else -> "Avatar de llamada"
+                    }, Modifier.weight(1f).padding(horizontal = 8.dp), color = Ink,
                         fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                    FilledIconButton(enabled = !importing, onClick = { library.select(avatar.id); close() },
+                    if (subpage) Spacer(Modifier.size(48.dp))
+                    else FilledIconButton(enabled = !importing, onClick = { library.select(avatar.id); close() },
                         colors = IconButtonDefaults.filledIconButtonColors(containerColor = Mint, contentColor = Bg)) {
                         Icon(icons.Check, "Aplicar avatar")
                     }
                 }
                 if (error.isNotEmpty()) Text(error, color = Red, fontSize = 14.sp,
                     modifier = Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
-                LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f), state = grid,
+                if (prepared != null) CallAvatarCropEditor(prepared, Modifier.weight(1f)) { crop ->
+                    try {
+                        choice = library.saveGif(prepared, crop).id
+                        draft = null
+                        error = ""
+                        grid.requestScrollToItem(0)
+                    } catch (e: AvatarImportException) { error = e.message.orEmpty() }
+                }
+                else if (managing) ManageAvatars(library.gifs, library.selected, Modifier.weight(1f)) { remove = it }
+                else LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f), state = grid,
                     contentPadding = PaddingValues(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -91,6 +119,14 @@ internal fun CallAvatarEditor(library: CallAvatarLibrary, inCall: Boolean, close
                             Text("Personalizados", color = Ink, fontWeight = FontWeight.Medium)
                             Text(if (inCall) "El selector puede cerrar la llamada. Pi seguirá trabajando." else "Los GIF se guardan solo en este móvil.",
                                 color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                            TextButton(enabled = !importing && library.gifs.isNotEmpty(), onClick = {
+                                error = ""
+                                managing = true
+                            }) {
+                                Icon(icons.DeleteOutline, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Administrar avatares")
+                            }
                         }
                     }
                     item(key = "import") {
@@ -114,10 +150,34 @@ internal fun CallAvatarEditor(library: CallAvatarLibrary, inCall: Boolean, close
             text = { Text("Se quitará «${entry.name}» de la galería. El archivo original no se borrará.") },
             dismissButton = { TextButton(onClick = { remove = null }) { Text("Cancelar") } },
             confirmButton = { TextButton(onClick = {
-                library.delete(entry)
-                if (choice == entry.id) choice = library.selected.id
+                if (library.delete(entry)) {
+                    if (choice == entry.id) choice = library.selected.id
+                    error = ""
+                } else error = "No se pudo eliminar el GIF."
                 remove = null
             }) { Text("Eliminar", color = Red) } })
+    }
+}
+
+@Composable
+private fun ManageAvatars(entries: List<CallAvatar>, active: CallAvatar, modifier: Modifier, delete: (CallAvatar) -> Unit) {
+    if (entries.isEmpty()) {
+        Text("No quedan GIF personalizados.", modifier.padding(top = 16.dp), color = Muted)
+        return
+    }
+    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(entries, key = { it.id }) { entry ->
+            Row(Modifier.fillMaxWidth().background(Surface, RoundedCornerShape(16.dp)).padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                CallAvatarArt(entry, Modifier.size(48.dp), animate = false)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(entry.name, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (entry.id == active.id) Text("En uso", color = Muted, fontSize = 13.sp)
+                }
+                Action(icons.DeleteOutline, "Eliminar ${entry.name}", tint = Red) { delete(entry) }
+            }
+        }
     }
 }
 

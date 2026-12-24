@@ -16,12 +16,14 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -89,14 +91,15 @@ internal fun CallAvatarLayer(vm: Chat, call: VoiceCall, avatar: CallAvatar, head
             textPulse.animateTo(0f, tween(560))
         }
     }
+    val background = Bg
     BoxWithConstraints(modifier) {
         val diameter = minOf(210.dp, maxWidth * .53f, (maxHeight - header - footer) * .76f)
         if (diameter >= 24.dp) Box(Modifier.matchParentSize().drawWithCache {
             // Center on the avatar, but paint before padding so the falloff isn't cut at the controls.
             val focus = Offset(size.width / 2f, (size.height + (header - footer).toPx()) / 2f)
             val shadow = Brush.radialGradient(
-                0f to Bg.copy(alpha = .80f), .34f to Bg.copy(alpha = .73f),
-                .56f to Bg.copy(alpha = .44f), .80f to Bg.copy(alpha = .12f), 1f to Bg.copy(alpha = 0f),
+                0f to background.copy(alpha = .80f), .34f to background.copy(alpha = .73f),
+                .56f to background.copy(alpha = .44f), .80f to background.copy(alpha = .12f), 1f to background.copy(alpha = 0f),
                 center = focus, radius = diameter.toPx() * 1.2f
             )
             onDrawBehind { drawRect(shadow, alpha = shade) }
@@ -122,15 +125,15 @@ internal fun CallAvatarArt(avatar: CallAvatar, modifier: Modifier, animate: Bool
                 val context = LocalContext.current.applicationContext
                 val play = animate && ValueAnimator.areAnimatorsEnabled()
                 key(gif, play) {
-                    val art by produceState<Drawable?>(null, context, animate) {
+                    val art by produceState<AvatarGifImage?>(null, context, animate) {
                         value = try {
                             withContext(Dispatchers.IO) { loadAvatarGif(context, gif, if (animate) 512 else 144, play) }
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { null }
                     }
-                    val drawable = art
-                    if (drawable == null) Icon(icons.Image, null, Modifier.fillMaxSize(.38f), tint = Muted)
-                    else GifArtwork(drawable, Modifier.matchParentSize())
+                    val image = art
+                    if (image == null) Icon(icons.Image, null, Modifier.fillMaxSize(.38f), tint = Muted)
+                    else GifArtwork(image, Modifier.matchParentSize(), crop = avatar.crop, play = play)
                 }
             }
             else -> Icon(icons.VisibilityOff, null, Modifier.fillMaxSize(.40f), tint = Muted)
@@ -139,9 +142,10 @@ internal fun CallAvatarArt(avatar: CallAvatar, modifier: Modifier, animate: Bool
 }
 
 @Composable
-private fun GifArtwork(drawable: Drawable, modifier: Modifier) {
+internal fun GifArtwork(image: AvatarGifImage, modifier: Modifier, crop: AvatarCrop?, play: Boolean) {
+    val drawable = image.drawable
     val frame = remember(drawable) { mutableIntStateOf(0) }
-    if (drawable is Animatable) DisposableEffect(drawable) {
+    if (play && drawable is Animatable) DisposableEffect(drawable) {
         val main = Handler(Looper.getMainLooper())
         drawable.callback = object : Drawable.Callback {
             override fun invalidateDrawable(who: Drawable) { frame.intValue++ }
@@ -158,12 +162,22 @@ private fun GifArtwork(drawable: Drawable, modifier: Modifier) {
             main.removeCallbacksAndMessages(drawable)
         }
     }
-    Spacer(modifier.drawWithCache {
-        val factor = minOf(size.width / drawable.intrinsicWidth, size.height / drawable.intrinsicHeight)
-        val w = drawable.intrinsicWidth * factor
-        val h = drawable.intrinsicHeight * factor
-        drawable.setBounds(((size.width - w) / 2).roundToInt(), ((size.height - h) / 2).roundToInt(),
-            ((size.width + w) / 2).roundToInt(), ((size.height + h) / 2).roundToInt())
+    val clipped = if (crop == null) modifier else modifier.clip(CircleShape)
+    Spacer(clipped.drawWithCache {
+        if (crop == null) {
+            val factor = minOf(size.width / drawable.intrinsicWidth, size.height / drawable.intrinsicHeight)
+            val w = drawable.intrinsicWidth * factor
+            val h = drawable.intrinsicHeight * factor
+            drawable.setBounds(((size.width - w) / 2).roundToInt(), ((size.height - h) / 2).roundToInt(),
+                ((size.width + w) / 2).roundToInt(), ((size.height + h) / 2).roundToInt())
+        } else {
+            val (left, top, width, height) = crop.frame(image.aspect)
+            val side = minOf(size.width, size.height)
+            val x = (size.width - side) / 2
+            val y = (size.height - side) / 2
+            drawable.setBounds((x + left * side).roundToInt(), (y + top * side).roundToInt(),
+                (x + (left + width) * side).roundToInt(), (y + (top + height) * side).roundToInt())
+        }
         onDrawBehind {
             frame.intValue // Observe drawable invalidations in draw, not in composition.
             drawIntoCanvas { drawable.draw(it.nativeCanvas) }

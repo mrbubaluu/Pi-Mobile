@@ -43,27 +43,9 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.compose.ui.text.style.TextAlign
 
-val Bg = Color(0xFF000000)
-val Surface = Color(0xFF171717)
-val Raised = Color(0xFF262626)
-val Mint = Color(0xFF87F0C3)
-val DarkMint = Color(0xFF0E3026)
-val Muted = Color(0xFFA8A8A8)
-val Ink = Color(0xFFFAFAFA)
-val Edge = Color(0xFF313131)
-val Red = Color(0xFFFF958B)
-val Lavender = Color(0xFFD4D4D4)
-val icons = Icons.Rounded
+import androidx.core.view.WindowCompat
 
-val PiColors=darkColorScheme(
-    background=Bg,onBackground=Ink,surface=Surface,onSurface=Ink,onSurfaceVariant=Muted,
-    primary=Ink,onPrimary=Bg,secondary=Mint,onSecondary=Bg,outline=Edge,outlineVariant=Edge,
-    primaryContainer=Raised,onPrimaryContainer=Ink,secondaryContainer=DarkMint,onSecondaryContainer=Mint,
-    tertiary=Mint,tertiaryContainer=Raised,onTertiaryContainer=Ink,
-    surfaceVariant=Raised,surfaceContainerLowest=Bg,surfaceContainerLow=Surface,
-    surfaceContainer=Surface,surfaceContainerHigh=Surface,surfaceContainerHighest=Raised,
-    surfaceTint=Color.Transparent,error=Red
-)
+val icons = Icons.Rounded
 
 class MainActivity : ComponentActivity() {
     private val fleet: Fleet by viewModels()
@@ -73,9 +55,17 @@ class MainActivity : ComponentActivity() {
         CompletionNotifications.schedule(this)
         if(savedInstanceState==null) openCompleted(intent)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.BLACK))
+            navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
-            MaterialTheme(colorScheme=PiColors) {
+            val settings=rememberAppThemeSettings()
+            val dark=settings.mode.isDark(isSystemInDarkTheme())
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars=!dark
+                    isAppearanceLightNavigationBars=!dark
+                }
+            }
+            PiTheme(dark, settings) {
                 val vm=fleet.chat
                 val underStatusBar=vm!=null && vm.paired && !vm.pickServer && vm.sheet.isEmpty() &&
                     !vm.state.optBoolean("native") && vm.dialog !in listOf("provider","preference","oauth")
@@ -115,14 +105,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun Brand(size:Int = 62) {
+    val mint=Mint
+    val lavender=Lavender
     Box(Modifier.size((size * 2.4f).dp),contentAlignment=Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val r = this.size.width / 2
-            drawCircle(Brush.radialGradient(listOf(Mint.copy(.14f),Color.Transparent)))
-            for (scale in listOf(.69f,.91f)) drawCircle(Mint.copy(.15f),r*scale,style=Stroke(1.dp.toPx()))
-            drawCircle(Mint,3.dp.toPx(), Offset(r*.18f,r*.61f))
-            drawCircle(Lavender,3.5.dp.toPx(),Offset(r*1.63f,r*1.28f))
-            drawCircle(Mint.copy(.75f),2.dp.toPx(),Offset(r*1.42f,r*.19f))
+            drawCircle(Brush.radialGradient(listOf(mint.copy(.14f),Color.Transparent)))
+            for (scale in listOf(.69f,.91f)) drawCircle(mint.copy(.15f),r*scale,style=Stroke(1.dp.toPx()))
+            drawCircle(mint,3.dp.toPx(), Offset(r*.18f,r*.61f))
+            drawCircle(lavender,3.5.dp.toPx(),Offset(r*1.63f,r*1.28f))
+            drawCircle(mint.copy(.75f),2.dp.toPx(),Offset(r*1.42f,r*.19f))
         }
         Image(painterResource(R.drawable.icon),contentDescription="Pi",modifier=Modifier.size(size.dp))
     }
@@ -135,6 +127,7 @@ fun Action(icon: ImageVector, label:String, tint:Color=Ink, enabled:Boolean=true
     }
 }
 
+@Composable
 fun Modifier.bubble(fill:Color=Surface) = this.clip(CircleShape).background(fill,CircleShape).border(1.dp,Edge,CircleShape)
 
 @Composable

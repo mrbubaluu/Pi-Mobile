@@ -219,7 +219,7 @@ private fun LazyListScope.changes(b:ProjectBrowser,writeAllowed:Boolean,commit:(
                 "?"->"Sin seguimiento";"M"->"Modificado";"A"->"Añadido";"D"->"Eliminado"
                 "R"->"Renombrado desde "+f.str("old");"C"->"Copiado";"T"->"Cambio de tipo";else->code
             }
-            val tone=when(code) {"D"->Red;"?","A"->Mint;else->Color(0xFFFFCF85)}
+            val tone=when(code) {"D"->Red;"?","A"->Mint;else->WarningTone}
             Row(Modifier.fillMaxWidth().clickable {b.diff(path,area)}.padding(vertical=10.dp,horizontal=8.dp),
                 verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.size(34.dp).background(tone.copy(.13f),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){

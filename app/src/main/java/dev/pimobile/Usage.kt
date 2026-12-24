@@ -150,7 +150,7 @@ fun SessionMeter(vm:Chat) {
     val color=when {
         used==null->Muted
         used>=90f->Red
-        used>=75f->Color(0xFFFFCF85)
+        used>=75f->WarningTone
         else->Mint
     }
     val percent=contextPercent(context)
@@ -186,7 +186,7 @@ private fun QuotaWindow(window:JSONObject) {
     val label=compactNumber(remaining,1)+" %"
     val tone=when {
         remaining<=10->Red
-        remaining<=25->Color(0xFFFFCF85)
+        remaining<=25->WarningTone
         else->Mint
     }
     Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=18.dp)) {
@@ -196,7 +196,7 @@ private fun QuotaWindow(window:JSONObject) {
         }
         val value=remaining.toFloat()/100f
         Box(Modifier.fillMaxWidth().padding(vertical=12.dp).height(11.dp).clip(CircleShape)
-            .background(Color(0xFF393939)).progressSemantics(value)) {
+            .background(Edge).progressSemantics(value)) {
             if(value>0) Box(Modifier.fillMaxHeight().fillMaxWidth(value).background(tone,CircleShape))
         }
         val reset=window.optLong("resets")

@@ -35,8 +35,14 @@ internal data class CallAvatar(
     val id: String,
     val name: String,
     @DrawableRes val art: Int = 0,
-    val gif: File? = null
+    val gif: File? = null,
+    val crop: AvatarCrop? = null
 )
+
+internal data class AvatarGifImage(val drawable: Drawable, val aspect: Float)
+internal class PreparedAvatarGif(val file: File, val name: String, val image: AvatarGifImage) {
+    fun discard() { file.delete() }
+}
 
 internal val ChatOnlyAvatar = CallAvatar("off", "Solo chat")
 internal val CallAvatarPresets = listOf(
@@ -71,59 +77,67 @@ internal class CallAvatarLibrary(context: Context) {
         prefs.edit().putString("selected", selected.id).apply()
     }
 
-    suspend fun importGif(uri: Uri): CallAvatar {
-        if (gifs.size >= MaxAvatarGifs) throw AvatarImportException("Elimina un GIF para añadir otro (máximo $MaxAvatarGifs).")
+    suspend fun prepareGif(uri: Uri): PreparedAvatarGif {
+        checkSpace()
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw AvatarImportException("Elige un archivo GIF del dispositivo.")
-        val id = UUID.randomUUID().toString()
-        val target = File(folder, "$id.gif")
-        val entry = try {
-            withContext(Dispatchers.IO) {
+        var staged: File? = null
+        try {
+            return withContext(Dispatchers.IO) {
                 val resolver = app.contentResolver
-                if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No se pudo crear la galería")
-                val temp = File.createTempFile("avatar-", ".part", folder)
-                try {
-                    val source = resolver.openInputStream(uri) ?: throw IOException("No se pudo leer el GIF")
-                    source.use { input ->
-                        temp.outputStream().use { output ->
-                            val buffer = ByteArray(8192)
-                            var total = 0
-                            while (true) {
-                                ensureActive()
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                total += n
-                                if (total > MaxGifBytes) throw AvatarImportException("El GIF supera los 8 MB.")
-                                output.write(buffer, 0, n)
-                            }
+                val temp = File.createTempFile("avatar-", ".part", app.cacheDir).also { staged = it }
+                val source = resolver.openInputStream(uri) ?: throw IOException("No se pudo leer el GIF")
+                source.use { input ->
+                    temp.outputStream().use { output ->
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            ensureActive()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            if (total > MaxGifBytes) throw AvatarImportException("El GIF supera los 8 MB.")
+                            output.write(buffer, 0, n)
                         }
                     }
-                    // Decode at thumbnail size before keeping the file. Do not trust the extension or MIME from the picker.
-                    try {
-                        loadAvatarGif(app, temp, edge = 96, animate = true)
-                    } catch (e: AvatarImportException) { throw e }
-                    catch (_: IOException) { throw AvatarImportException("No se pudo leer ese GIF. Prueba con otro archivo.") }
-                    val name = displayName(resolver, uri)
-                    ensureActive()
-                    if (!temp.renameTo(target)) throw IOException("No se pudo guardar el GIF")
-                    CallAvatar(id, name, gif = target)
-                } finally { temp.delete() }
+                }
+                // Validate the GIF and prepare the animated crop preview from the private copy.
+                val image = try {
+                    loadAvatarGif(app, temp, edge = 512, animate = true)
+                } catch (e: AvatarImportException) { throw e }
+                catch (_: IOException) { throw AvatarImportException("No se pudo leer ese GIF. Prueba con otro archivo.") }
+                PreparedAvatarGif(temp, displayName(resolver, uri), image)
             }
         } catch (e: Exception) {
-            // Cancellation can happen after the rename but before the IO result reaches the UI.
-            withContext(NonCancellable + Dispatchers.IO) { target.delete() }
+            // Even cancellation after decoding but before delivery to the editor discards the draft.
+            withContext(NonCancellable + Dispatchers.IO) { staged?.delete() }
             throw e
         }
+    }
+
+    fun saveGif(draft: PreparedAvatarGif, crop: AvatarCrop): CallAvatar {
+        checkSpace()
+        val id = UUID.randomUUID().toString()
+        val target = File(folder, "$id.gif")
+        if ((!folder.isDirectory && !folder.mkdirs()) || !draft.file.renameTo(target)) {
+            throw AvatarImportException("No se pudo guardar el GIF. Vuelve a importarlo si el problema continúa.")
+        }
+        val entry = CallAvatar(id, draft.name, gif = target, crop = crop.constrained(draft.image.aspect))
         gifs = gifs + entry
         saveGallery()
         return entry
     }
 
-    fun delete(entry: CallAvatar) {
-        if (entry !in gifs) return
+    private fun checkSpace() {
+        if (gifs.size >= MaxAvatarGifs) throw AvatarImportException("Elimina un GIF para añadir otro (máximo $MaxAvatarGifs).")
+    }
+
+    fun delete(entry: CallAvatar): Boolean {
+        if (entry !in gifs) return false
+        if (entry.gif?.let { it.exists() && !it.delete() } == true) return false
         gifs = gifs - entry
         if (selected == entry) selected = CallAvatarPresets.first()
         saveGallery()
-        entry.gif?.delete()
+        return true
     }
 
     private fun loadGifs(): List<CallAvatar> {
@@ -134,12 +148,19 @@ internal class CallAvatarLibrary(context: Context) {
             if (!gifId.matches(id)) return@mapNotNull null
             val file = File(folder, "$id.gif")
             if (!file.isFile) return@mapNotNull null
-            CallAvatar(id, item.optString("name").ifBlank { "GIF personal" }, gif = file)
+            val crop = item.optJSONObject("crop")?.let {
+                AvatarCrop(it.optDouble("zoom", 1.0).toFloat(), it.optDouble("x", .5).toFloat(), it.optDouble("y", .5).toFloat())
+            }
+            CallAvatar(id, item.optString("name").ifBlank { "GIF personal" }, gif = file, crop = crop)
         }
     }
 
     private fun saveGallery() {
-        val entries = JSONArray(gifs.map { JSONObject().put("id", it.id).put("name", it.name) })
+        val entries = JSONArray(gifs.map { avatar ->
+            JSONObject().put("id", avatar.id).put("name", avatar.name).apply {
+                avatar.crop?.let { put("crop", JSONObject().put("zoom", it.zoom).put("x", it.x).put("y", it.y)) }
+            }
+        })
         prefs.edit().putString("gifs", entries.toString()).putString("selected", selected.id).apply()
     }
 }
@@ -154,29 +175,31 @@ private fun displayName(resolver: ContentResolver, uri: Uri): String {
     return name.take(48).ifBlank { "GIF personal" }
 }
 
-internal fun loadAvatarGif(context: Context, file: File, edge: Int, animate: Boolean): Drawable {
+internal fun loadAvatarGif(context: Context, file: File, edge: Int, animate: Boolean): AvatarGifImage {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, options)
     val w = options.outWidth
     val h = options.outHeight
     if (options.outMimeType != "image/gif" || w <= 0 || h <= 0) throw AvatarImportException("El archivo no es un GIF válido.")
     if (maxOf(w, h) > MaxGifSide) throw AvatarImportException("Usa un GIF de hasta $MaxGifSide píxeles por lado.")
+    val aspect = w.toFloat() / h
     if (animate) {
         val ratio = (edge.toFloat() / maxOf(w, h)).coerceAtMost(1f)
         val width = (w * ratio).roundToInt().coerceAtLeast(1)
         val height = (h * ratio).roundToInt().coerceAtLeast(1)
         if (Build.VERSION.SDK_INT >= 28) {
-            return ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) { decoder, _, _ ->
+            val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) { decoder, _, _ ->
                 decoder.setTargetSize(width, height)
             }.also { if (it is AnimatedImageDrawable) it.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE }
+            return AvatarGifImage(drawable, aspect)
         }
-        legacyGif(file, width, height)?.let { return it }
+        legacyGif(file, width, height)?.let { return AvatarGifImage(it, aspect) }
     }
     options.inJustDecodeBounds = false
     options.inSampleSize = 1
     while (maxOf(w, h) / options.inSampleSize > edge) options.inSampleSize *= 2
     val bitmap = BitmapFactory.decodeFile(file.path, options) ?: throw AvatarImportException("El archivo no es un GIF válido.")
-    return BitmapDrawable(context.resources, bitmap)
+    return AvatarGifImage(BitmapDrawable(context.resources, bitmap), aspect)
 }
 
 @Suppress("DEPRECATION") // Android 8 has no AnimatedImageDrawable.

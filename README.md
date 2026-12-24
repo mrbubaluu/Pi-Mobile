@@ -28,7 +28,7 @@ Los mensajes se desplazan por detrás de la cabecera y del cuadro de escritura f
 
 ### Imágenes en el chat
 
-- Toca **Adjuntar imágenes** en el cuadro de escritura y elige hasta tres fotos o capturas. Puedes quitarlas antes de enviar o mandarlas sin texto. La app reduce cada imagen a un máximo de 1600 píxeles por lado y la convierte a JPEG (hasta 800 KiB). El modelo activo debe admitir imágenes: Pi las envía como contenido visual a la API del proveedor, no como enlaces. Las imágenes enviadas pueden quedar en el historial de Pi. Si retiras mensajes de la cola para recuperarlos en el borrador, Pi solo devuelve el texto.
+- Con el cuadro de escritura vacío, toca **Adjuntar imágenes** debajo del campo. Si ya hay texto, encontrarás la misma opción en el botón **+** de la izquierda. Puedes elegir hasta tres fotos o capturas. Puedes quitarlas antes de enviar o mandarlas sin texto. La app reduce cada imagen a un máximo de 1600 píxeles por lado y la convierte a JPEG (hasta 800 KiB). El modelo activo debe admitir imágenes: Pi las envía como contenido visual a la API del proveedor, no como enlaces. Las imágenes enviadas pueden quedar en el historial de Pi. Si retiras mensajes de la cola para recuperarlos en el borrador, Pi solo devuelve el texto.
 - Para una imagen con URL, pídele a Pi que la devuelva como `![Descripción](https://ejemplo.com/imagen.png)`. El chat también reconoce enlaces HTTPS directos a JPG, PNG, WebP o GIF. Toca **Ver imagen de…** para cargar la vista previa: el móvil se conecta a ese sitio solo al tocar y no le envía el token de Pi Mobile. La caducidad de estos enlaces depende del sitio de origen.
 - Para ver una imagen que Pi haya creado en el servidor, pídele que abra el archivo con la herramienta `read`. La imagen aparece en el chat sin publicarla en Internet. Las vistas previas de adjuntos y herramientas se sirven por el mismo puente TLS de Tailscale y requieren un móvil vinculado. Los enlaces privados caducan a los **5 minutos** (o antes si se llena la caché o se reinicia el puente); esto no borra el archivo ni el historial de Pi.
 
@@ -259,6 +259,8 @@ En **Opciones de Pi → Proveedores** aparecen los proveedores del registro real
 
 **Añadir proveedor personalizado** permite registrar un identificador nuevo, URL base, formato de API, modelos y clave opcional. Para Ollama en el servidor, usa por ejemplo `ollama-local`, `http://localhost:11434/v1`, `openai-completions` y el identificador de un modelo que ya tengas descargado. Las claves se escriben en el almacén de autenticación de Pi. La definición de modelos se añade a `models.json` sin sustituir proveedores existentes. Guardar una clave no comprueba su validez ni consume una petición de inferencia.
 
+**Opciones de Pi → Tema** permite elegir entre Claro, Oscuro y Predeterminado del sistema, cambiar el color de las pistas y textos secundarios de la app y elegir el avatar o GIF de llamada. Los cambios se aplican en el móvil, para todos los perfiles, sin recargar Pi. La terminal conserva los colores que envía Pi o Bash.
+
 **Opciones de Pi → Ajustes de Pi** incluye 77 campos globales de modelo, razonamiento, red, reintentos, confianza, interfaz, terminal, imágenes, recursos, contexto y herramientas. Cada cambio modifica únicamente el campo elegido con el bloqueo de archivos de Pi. Los ajustes de terminal afectan a la interfaz de Pi, que conserva su propio tema. Pulsa **Recargar Pi** al terminar para aplicar los cambios al chat. Las demás sesiones activas se pueden recargar de forma independiente. Los modelos y niveles de razonamiento ya guardados en una sesión pueden prevalecer sobre los valores por defecto.
 
 ## Modo nativo
@@ -295,7 +297,9 @@ El botón del **teléfono** abre una llamada en el chat actual, también si Pi y
 
 El **avatar de llamada** respira sobre el chat. La sombra es más intensa alrededor del avatar y se desvanece hacia fuera, sin impedir que desplaces o uses el chat. El avatar se agranda con tu voz, pulsa con los mensajes nuevos y la lectura de Pi, y se reduce en silencio. Toca la **paleta** en la cabecera para elegir Órbita azul, Nube, Pi Bot, Brasa o **Solo chat** (sin avatar ni sombreado). Pulsa ✓ para aplicar la elección.
 
-Con **Importar GIF** puedes añadir hasta 12 GIF de hasta 8 MB y 1024 píxeles por lado. La galería y tu elección se guardan solo en el móvil. El GIF conserva su animación y reacciona igual que los avatares incluidos. Usa la papelera de la vista previa para eliminar una copia importada sin borrar el original. Si el selector de Android cubre la app, la llamada se cierra como siempre; para importar antes de llamar, ve a **Opciones de Pi → Dictado local → Avatar de llamada**.
+Con **Importar GIF** puedes añadir hasta 12 GIF de hasta 8 MB y 1024 píxeles por lado. Tras elegir el archivo, arrástralo y ajusta el zoom en la vista previa circular. Pulsa **Guardar GIF** para añadirlo a la galería y ✓ para usarlo en la llamada. El recorte conserva la animación y se guarda solo en el móvil, sin modificar el GIF original.
+
+En **Administrar avatares**, dentro de **Personalizados**, puedes eliminar GIF antiguos de la galería sin borrar los archivos originales. Si eliminas el que está en uso, se vuelve a **Órbita azul**. Si el selector de Android cubre la app, la llamada se cierra como siempre; para importar antes de llamar, ve a **Opciones de Pi → Tema → Avatar de llamada**.
 
 | Control | Efecto |
 | --- | --- |

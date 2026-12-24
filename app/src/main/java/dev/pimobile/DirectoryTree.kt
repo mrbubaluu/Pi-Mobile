@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,18 +82,18 @@ private fun visible(nodes:List<TreeNode>,tree:DirectoryTree):List<VisibleNode> =
     visit(nodes,emptyList())
 }
 
-private fun Modifier.branchLines(row:VisibleNode):Modifier=drawBehind {
+private fun Modifier.branchLines(row:VisibleNode,edge:Color):Modifier=drawBehind {
     val step=16.dp.toPx()
     val stroke=1.dp.toPx()
     val guides=row.guides.takeLast(6)
     for((i,continues) in guides.withIndex()) {
         val x=8.dp.toPx()+i*step
-        if(continues) drawLine(Edge,Offset(x,0f),Offset(x,size.height),stroke)
+        if(continues) drawLine(edge,Offset(x,0f),Offset(x,size.height),stroke)
     }
     val start=8.dp.toPx()+guides.size*step
-    drawLine(Edge,Offset(start,0f),Offset(start,if(row.last) center.y else size.height),stroke)
+    drawLine(edge,Offset(start,0f),Offset(start,if(row.last) center.y else size.height),stroke)
     val arm=if(row.item.directory) 10.dp else 48.dp
-    drawLine(Edge,Offset(start,center.y),Offset(start+arm.toPx(),center.y),stroke)
+    drawLine(edge,Offset(start,center.y),Offset(start+arm.toPx(),center.y),stroke)
 }
 
 fun LazyListScope.directoryRows(
@@ -102,7 +103,7 @@ fun LazyListScope.directoryRows(
     items(rows,key={if(it.empty) "empty:"+it.item.path else "node:"+it.item.path}) {row->
         val node=row.item
         val expanded=tree.expanded.containsKey(node.path)
-        Row(Modifier.fillMaxWidth().branchLines(row).padding(start=(19+16*row.guides.size.coerceAtMost(6)).dp),
+        Row(Modifier.fillMaxWidth().branchLines(row,Edge).padding(start=(19+16*row.guides.size.coerceAtMost(6)).dp),
             verticalAlignment=Alignment.CenterVertically) {
             if(row.empty) {
                 Text("Carpeta vacía o sin elementos visibles",color=Muted,fontSize=13.sp,lineHeight=17.sp,

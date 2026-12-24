@@ -55,7 +55,7 @@ fun Conversation(vm:Chat) {
     if (vm.state.optBoolean("native")) { NativeScreen(vm); return }
     if (vm.sheet.isNotEmpty()) {
         pages.SaveableStateProvider(vm.sheet) { Panel(vm) { editAvatar = true } }
-        if (editAvatar && vm.sheet == "settings") CallAvatarEditor(avatars, inCall = false) { editAvatar = false }
+        if (editAvatar && vm.sheet == "theme") CallAvatarEditor(avatars, inCall = false) { editAvatar = false }
         vm.questions.firstOrNull()?.let { q -> key(q.str("id")) { Extension(vm,q) } }
         return
     }
@@ -244,6 +244,16 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
         vm.attachImages(pickerSession,uris)
         pickerSession = ""
     }
+    val imageLabel = if (vm.modelAcceptsImages) "Adjuntar imágenes" else "El modelo activo no admite imágenes"
+    val canAttach = canSend && vm.modelAcceptsImages && vm.attachments.size < MaxChatImages
+    val pickImages = {
+        focus.clearFocus()
+        pickerSession = vm.current
+        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+    val imageInMenu = vm.draft.isNotEmpty() && vm.chatImagesAvailable && !vm.transcribing
+    var actionsOpen by remember(vm.current, imageInMenu, vm.recording, vm.ready) { mutableStateOf(false) }
+    val mint = Mint
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
         .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
         if (vm.recording) {
@@ -254,7 +264,7 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                     val w = size.width/32
                     repeat(32) {
                         val h = (vm.levels.getOrNull(it) ?: 0f) * size.height * .44f + 2.dp.toPx()
-                        drawLine(Mint,Offset(w*it,center.y-h),Offset(w*it,center.y+h),w*.58f,StrokeCap.Round)
+                        drawLine(mint,Offset(w*it,center.y-h),Offset(w*it,center.y+h),w*.58f,StrokeCap.Round)
                     }
                 }
                 FilledIconButton(onClick={vm.stopRecording(true)}) {Icon(icons.Check,"Transcribir")}
@@ -292,19 +302,30 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                     )
                     if (vm.preparingImages) {
                         CircularProgressIndicator(Modifier.padding(horizontal=13.dp).size(19.dp),strokeWidth=2.dp)
-                    } else if (vm.chatImagesAvailable) {
-                        val label = if (vm.modelAcceptsImages) "Adjuntar imágenes" else "El modelo activo no admite imágenes"
-                        Action(icons.Image,label,enabled=canSend && vm.modelAcceptsImages && vm.attachments.size < MaxChatImages) {
-                            focus.clearFocus()
-                            pickerSession = vm.current
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
+                    }
+                }
+                if (vm.draft.isEmpty() && vm.chatImagesAvailable) {
+                    OutlinedButton(onClick=pickImages,enabled=canAttach,
+                        modifier=Modifier.padding(horizontal=8.dp).fillMaxWidth()) {
+                        Icon(icons.Image,null,modifier=Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(imageLabel)
                     }
                 }
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
-                    Action(icons.Add,"Acciones",enabled=vm.ready) {vm.show("commands")}
+                Box {
+                    Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
+                        Action(icons.Add,"Acciones",enabled=vm.ready) {
+                            if (imageInMenu) actionsOpen=true else vm.show("commands")
+                        }
+                    }
+                    if (imageInMenu) DropdownMenu(expanded=actionsOpen,onDismissRequest={actionsOpen=false}) {
+                        DropdownMenuItem(text={Text(imageLabel)},leadingIcon={Icon(icons.Image,null)},
+                            enabled=canAttach,onClick={actionsOpen=false;pickImages()})
+                        DropdownMenuItem(text={Text("Acciones y comandos")},leadingIcon={Icon(icons.Terminal,null)},
+                            onClick={actionsOpen=false;vm.show("commands")})
+                    }
                 }
                 Column(Modifier.weight(1f).padding(horizontal=6.dp)) {
                     Text(vm.server.name+" · "+vm.project, color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,

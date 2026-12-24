@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import android.graphics.Canvas
@@ -71,7 +72,15 @@ class ChatTest {
         org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { png.toByteArray().inputStream() }
         check(prepareChatImage(context.contentResolver,uri).jpeg.isNotEmpty())
         render(vm)
-        ui.onNodeWithContentDescription("Adjuntar imágenes").assertIsEnabled()
+        ui.onNodeWithText("Adjuntar imágenes").assertIsDisplayed().assertIsEnabled()
+        ui.runOnIdle { vm.draft="Describe la captura" }
+        ui.onNodeWithText("Adjuntar imágenes").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Acciones").performClick()
+        ui.onNodeWithText("Adjuntar imágenes").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Acciones y comandos").performClick()
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.runOnIdle { check(vm.draft=="Describe la captura"); vm.draft="" }
+        ui.onNodeWithText("Adjuntar imágenes").assertIsDisplayed()
         ui.runOnIdle { vm.attachImages("other",listOf(uri)); check(!vm.preparingImages) }
         ui.runOnIdle { vm.attachImages("session",listOf(uri)); check(vm.preparingImages) }
         ui.waitUntil(5000) {
@@ -177,8 +186,10 @@ class ChatTest {
         val vm = Chat(ApplicationProvider.getApplicationContext(), ServerProfile("avatar-shadow", "Estudio", "localhost", ""))
         val call = VoiceCall(vm, FakeCallAudio())
         ui.setContent {
-            Box(Modifier.fillMaxSize().background(Color.White)) {
-                CallAvatarLayer(vm, call, CallAvatarPresets.first(), 60.dp, 200.dp, Modifier.matchParentSize())
+            MaterialTheme(colorScheme=PiColors) {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    CallAvatarLayer(vm, call, CallAvatarPresets.first(), 60.dp, 200.dp, Modifier.matchParentSize())
+                }
             }
         }
         val center = ui.onNodeWithContentDescription("Avatar de llamada: Órbita azul").fetchSemanticsNode().boundsInRoot.center
@@ -244,7 +255,7 @@ class ChatTest {
         ui.onNodeWithContentDescription("Personalizar avatar").assertDoesNotExist()
     }
 
-    @Test fun importCallAvatarBeforeCalling() {
+    @Test fun cropAndManageImportedCallAvatar() {
         val context = ApplicationProvider.getApplicationContext<android.app.Application>()
         val vm = Chat(context, ServerProfile("avatar-picker","Estudio","100.72.10.11:8787",""))
         vm.paired = true
@@ -257,6 +268,7 @@ class ChatTest {
         resolver.registerInputStreamSupplier(uri) { avatarGifFixture().inputStream() }
         render(vm)
         ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+        ui.onNodeWithText("Tema").performScrollTo().performClick()
         ui.onNodeWithText("Avatar de llamada").performScrollTo().performClick()
         ui.onNodeWithText("Importar GIF").assertIsDisplayed().performClick()
         ui.runOnIdle {
@@ -267,17 +279,78 @@ class ChatTest {
             activity.receiveResult(pick, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
         }
         ui.waitUntil(5000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            CallAvatarLibrary(context).gifs.size == 1
+            ui.runOnUiThread { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() }
+            ui.onAllNodesWithText("Recorte circular").fetchSemanticsNodes().isNotEmpty()
         }
-        ui.onNodeWithContentDescription("Aplicar avatar").assertIsEnabled().performClick()
-        ui.onNodeWithContentDescription("Volver").performClick()
+        val preview = ui.onNodeWithContentDescription("Vista previa del recorte circular").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInWindow
         ui.runOnIdle {
-            check(wire.isEmpty() && CallAvatarLibrary(context).selected.gif?.isFile == true)
+            val root = checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView)
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            try {
+                root.draw(Canvas(bitmap))
+                fun pixel(fraction: Float) = bitmap.getPixel((preview.left + preview.width * fraction).toInt(),
+                    (preview.top + preview.height * fraction).toInt())
+                // The fixture has solid-color frames: the GIF fills the circle, but not its corners.
+                check(pixel(.2f) == pixel(.5f) && pixel(.05f) != pixel(.5f))
+            } finally { bitmap.recycle() }
+            check(CallAvatarLibrary(context).gifs.isEmpty())
+        }
+        ui.onNodeWithContentDescription("Zoom del GIF").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        ui.onNodeWithText("Guardar GIF").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Aplicar avatar").performClick()
+        ui.onNodeWithContentDescription("Cerrar").performClick()
+        ui.runOnIdle {
+            val avatar = CallAvatarLibrary(context).selected
+            check(wire.isEmpty() && avatar.gif?.isFile == true && avatar.crop?.zoom == 2f)
             vm.startCall(FakeCallAudio())
         }
         ui.onNodeWithContentDescription("Avatar de llamada: GIF personal").assertIsDisplayed()
         ui.onNodeWithContentDescription("Colgar").performClick()
+        ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+        ui.onNodeWithText("Tema").performScrollTo().performClick()
+        ui.onNodeWithText("Avatar de llamada").performScrollTo().performClick()
+        ui.onNodeWithText("Administrar avatares").performScrollTo().performClick()
+        ui.onNodeWithText("En uso").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Eliminar GIF personal").performClick()
+        ui.onNodeWithText("Cancelar").performClick()
+        ui.onNodeWithText("En uso").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Eliminar GIF personal").performClick()
+        ui.onNodeWithText("Eliminar").performClick()
+        ui.onNodeWithText("No quedan GIF personalizados.").assertIsDisplayed()
+        ui.runOnIdle { check(CallAvatarLibrary(context).selected == CallAvatarPresets.first()) }
+    }
+
+    @Test fun themeChangesApplyImmediatelyAndPersist() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = Chat(context, ServerProfile("theme","Estudio","100.72.10.11:8787",""))
+        vm.paired = true
+        vm.ready = true
+        val settings = AppThemeSettings(context)
+        val wire = collectWire(vm)
+        var background = Color.Unspecified
+        var hint = Color.Unspecified
+        ui.setContent {
+            // Simulate a device whose system appearance is dark.
+            PiTheme(settings.mode.isDark(systemDark=true),settings) {
+                background = Bg
+                hint = Muted
+                Conversation(vm)
+            }
+        }
+        ui.onNodeWithContentDescription("Opciones de Pi").performClick()
+        ui.onNodeWithText("Tema").performClick()
+        ui.onNodeWithText("Claro").performClick()
+        ui.onNodeWithText("Azul").performScrollTo().performClick()
+        ui.runOnIdle {
+            check(background!=PiColors.background && hint==HintColor.Blue.resolve(darkTheme=false))
+            val stored = AppThemeSettings(context)
+            check(stored.mode==ThemeMode.Light && stored.hint==HintColor.Blue)
+        }
+        ui.onNodeWithText("Oscuro").performScrollTo().performClick()
+        ui.runOnIdle { check(background==PiColors.background && hint==HintColor.Blue.resolve(darkTheme=true)) }
+        ui.onNodeWithText("Predeterminado del sistema").performScrollTo().performClick()
+        ui.runOnIdle { check(background==PiColors.background && wire.isEmpty()) }
     }
 
     @Test fun pairingAndChat() {

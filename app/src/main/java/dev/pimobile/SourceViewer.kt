@@ -23,17 +23,24 @@ import java.text.DateFormat
 import java.util.Date
 
 private val codeToken=Regex("""//.*|#.*|"(?:\\.|[^"\\])*+"|'(?:\\.|[^'\\])*+'|\b(?:package|class|type|data|import|from|const|let|var|val|fun|function|return|if|else|when|for|in|while|do|new|case|switch|def|print|try|throw|catch|finally|export|async|await|struct|enum|interface|private|public|protected|static|void|override|object|extends|implements|true|false|null|None|self|this|as|yield|pass|except|raise|break|continue|internal|open|suspend|inline|abstract)\b|\b\d+(?:\.\d+)?\b|@[a-zA-Z]+""")
-private val blue=Color(0xFF9DCFFF)
-private val gold=Color(0xFFFFCF85)
-private val violet=Color(0xFFD8B8FF)
+private data class SourceColors(
+    val ink:Color,val muted:Color,val mint:Color,val mintFill:Color,val red:Color,val light:Boolean
+) {
+    val blue=HintColor.Blue.resolve(!light)
+    val gold=HintColor.Amber.resolve(!light)
+    val violet=HintColor.Lilac.resolve(!light)
+    val blueFill=if(light) Color(0xFFE4EFFA) else Color(0xFF11202D)
+    val redFill=if(light) Color(0xFFFFE4E2) else Color(0xFF351B1C)
+}
+private val matchFill=Color(0xFFFFCF85)
 
-private fun lineText(text:String,patch:Boolean,term:String):AnnotatedString=buildAnnotatedString {
+private fun SourceColors.lineText(text:String,patch:Boolean,term:String):AnnotatedString=buildAnnotatedString {
     append(text)
     if(!patch && text.length<=3000) {
         for(token in codeToken.findAll(text)) {
             val color=when(token.value[0]) {
-                '#','/'->Muted
-                '"','\''->Mint
+                '#','/'->muted
+                '"','\''->mint
                 in '0'..'9'->gold
                 '@'->blue
                 else->violet
@@ -44,15 +51,15 @@ private fun lineText(text:String,patch:Boolean,term:String):AnnotatedString=buil
     if(term.isNotEmpty()) {
         var i=text.indexOf(term,ignoreCase=true)
         while(i>=0) {
-            addStyle(SpanStyle(color=Bg,background=gold),i,i+term.length)
+            addStyle(SpanStyle(color=Color.Black,background=matchFill),i,i+term.length)
             i=text.indexOf(term,i+term.length,true)
         }
     }
 }
 
-private data class Line(val label:String,val body:String,val tone:Color=Ink,val fill:Color=Color.Transparent)
+private data class Line(val label:String,val body:String,val tone:Color,val fill:Color=Color.Transparent)
 private val hunk=Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)""")
-private fun linesOf(text:String,patch:Boolean):List<Line> {
+private fun SourceColors.linesOf(text:String,patch:Boolean):List<Line> {
     var old=0
     var next=0
     var inside=false
@@ -60,17 +67,17 @@ private fun linesOf(text:String,patch:Boolean):List<Line> {
         val body=line.take(4000).replace("\t","    ")+if(line.length>4000) " …" else ""
         val match=if(patch) hunk.find(line) else null
         when {
-            !patch->Line((i+1).toString(),body)
+            !patch->Line((i+1).toString(),body,ink)
             match!=null->{
                 old=match.groupValues[1].toIntOrNull()?:0
                 next=match.groupValues[2].toIntOrNull()?:0
                 inside=true
-                Line("",body,blue,Color(0xFF11202D))
+                Line("",body,blue,blueFill)
             }
-            inside && line.startsWith('+')->Line((next++).toString(),body,Mint,DarkMint)
-            inside && line.startsWith('-')->Line((old++).toString(),body,Red,Color(0xFF351B1C))
-            inside && line.startsWith(' ')->{old++;Line((next++).toString(),body)}
-            else->{inside=false;Line("",body,if(line.startsWith("diff --git")) blue else Muted)}
+            inside && line.startsWith('+')->Line((next++).toString(),body,mint,mintFill)
+            inside && line.startsWith('-')->Line((old++).toString(),body,red,redFill)
+            inside && line.startsWith(' ')->{old++;Line((next++).toString(),body,ink)}
+            else->{inside=false;Line("",body,if(line.startsWith("diff --git")) blue else muted)}
         }
     }.toList()
 }
@@ -82,7 +89,8 @@ fun ColumnScope.SourceViewer(b:ProjectBrowser,writeAllowed:Boolean,stage:()->Uni
     val id=result.str("id")
     val staged=result.str("area")=="index"
     val body=result.str(if(diff) "patch" else "text")
-    val lines=remember(result){linesOf(body,diff)}
+    val colors=SourceColors(Ink,Muted,Mint,DarkMint,Red,IsLightPi)
+    val lines=remember(body,diff,colors){colors.linesOf(body,diff)}
     val path=b.filePath.ifBlank {b.gitPath.ifBlank {id.take(12)}}
     val details=when {
         id.isNotBlank()->"Commit · "+b.repo
@@ -142,15 +150,15 @@ fun ColumnScope.SourceViewer(b:ProjectBrowser,writeAllowed:Boolean,stage:()->Uni
         result.optBoolean("binary")->Section("Archivo binario o con una codificación distinta de UTF-8.")
         body.isEmpty()->Section(if(diff) "Sin diferencias de texto." else "Archivo vacío.")
         else->{
-            if(result.optBoolean("shortened")) Text("Vista parcial por tamaño",color=gold,fontSize=13.sp)
+            if(result.optBoolean("shortened")) Text("Vista parcial por tamaño",color=colors.gold,fontSize=13.sp)
             Column(Modifier.weight(1f).fillMaxWidth().then(if(wrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))) {
                 LazyColumn(Modifier.fillMaxHeight(),state=state,contentPadding=PaddingValues(bottom=32.dp)) {
                     itemsIndexed(lines) {i,line->
                         Row(Modifier.then(if(wrap) Modifier.fillMaxWidth() else Modifier).background(line.fill).padding(vertical=1.dp)) {
                             Text(line.label,modifier=Modifier.width((font*3.6).dp).padding(end=7.dp),textAlign=TextAlign.End,
-                                color=if(i==found.getOrNull(position)) gold else Muted,fontFamily=FontFamily.Monospace,
+                                color=if(i==found.getOrNull(position)) colors.gold else colors.muted,fontFamily=FontFamily.Monospace,
                                 fontSize=(font-2).sp,lineHeight=(font+6).sp,maxLines=1)
-                            Text(remember(line,term){lineText(line.body,diff,if(lineNumber==null) term else "")},
+                            Text(remember(line,term,diff,colors){colors.lineText(line.body,diff,if(lineNumber==null) term else "")},
                                 modifier=if(wrap) Modifier.weight(1f) else Modifier,color=line.tone,fontFamily=FontFamily.Monospace,
                                 fontSize=font.sp,lineHeight=(font+6).sp,softWrap=wrap)
                         }
