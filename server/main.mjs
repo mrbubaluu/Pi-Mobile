@@ -9,6 +9,7 @@ import { catalog, uuid } from './catalog.mjs';
 import { Session } from './session.mjs';
 import { transcribe, warmVoice, stopVoice } from './voice.mjs';
 import { admin, adminActions, detachAdmin } from './admin.mjs';
+import { projectDirectory } from './projects.mjs';
 
 const home = process.env.PI_MOBILE_HOME || join(homedir(), '.config/pi-mobile');
 const access = new Access(home);
@@ -44,6 +45,7 @@ const sessions = new Map();
 const server = createServer({cert:file('cert.pem'), key:file('private.key'), minVersion:'TLSv1.2'},
   (_,res)=>{ res.writeHead(404); res.end(); });
 const wss = new WebSocketServer({noServer:true, maxPayload:3840000, perMessageDeflate:false});
+const projectList=()=>({projects:Object.keys(config.projects),projectPaths:config.projects});
 server.on('upgrade', (req,socket,head) => {
   if (req.url !== '/v1' || req.headers.origin || wss.clients.size >= 24) return socket.destroy();
   wss.handleUpgrade(req,socket,head, ws => wss.emit('connection',ws));
@@ -117,7 +119,7 @@ wss.on('connection', ws => {
         ws.authenticated = true;
         ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
         clearTimeout(timer);
-        ws.deliver({type:'welcome', ...auth, projects:Object.keys(config.projects),terminalFrames:true,voice:!!config.python});
+        ws.deliver({type:'welcome', ...auth, ...projectList(),terminalFrames:true,voice:!!config.python});
         return;
       }
       if (binary) {
@@ -129,6 +131,20 @@ wss.on('connection', ws => {
         return;
       }
       if(msg.type==='voice_mode') {ws.precise=msg.precise===true;return;}
+      if(msg.type==='project_dir') {
+        if(ws.browsing) throw Error('Espera a que termine la operación de carpetas.');
+        ws.browsing=true;
+        try {
+          const result=await projectDirectory(config,join(home,'config.json'),msg,ws.session?.project,
+            ()=>ws.authenticated && ws.readyState===WebSocket.OPEN);
+          if(result.created) {
+            for(const client of wss.clients) if(client.authenticated)
+              client.deliver({type:'projects',...projectList()});
+          }
+          ws.deliver({type:'project_dir',request:msg.request,result});
+        } finally {ws.browsing=false;}
+        return;
+      }
       if (adminActions.has(msg.type)) return await admin(config,ws,msg);
       if (msg.type === 'list') return ws.deliver({type:'list',sessions:await listing()});
       if (msg.type === 'open') return await open(ws,msg);

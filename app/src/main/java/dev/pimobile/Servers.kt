@@ -96,7 +96,11 @@ class Fleet(app:Application):AndroidViewModel(app) {
     }
     fun select(next:ServerProfile?) {
         val old=chat
-        if(old!=null && next?.id==old.server.id) {old.pickServer=false;old.sheet="";return}
+        if(old!=null && next?.id==old.server.id) {
+            old.pickServer=false
+            if(old.current.isNotBlank()) old.sheet=""
+            return
+        }
         if(old!=null) {
             if(old.current.isNotBlank() && old.draft.isNotBlank()) drafts[old.server.id]=old.current to old.draft
             old.deactivate()

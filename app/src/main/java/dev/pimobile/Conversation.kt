@@ -31,6 +31,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.Offset
@@ -56,57 +59,76 @@ fun Conversation(vm:Chat) {
     LaunchedEffect(vm.sheet,vm.dialog) {
         if (vm.sheet.isNotEmpty() || vm.dialog.isNotEmpty()) focus.clearFocus()
     }
-    Column(Modifier.fillMaxSize()) {
-        Header(vm)
-        if(vm.starting) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Ink,trackColor=Surface)
-        if (!vm.ready) {
-            Row(Modifier.fillMaxWidth().background(Raised).clickable { vm.connect() }.padding(9.dp),
-                horizontalArrangement=Arrangement.Center, verticalAlignment=Alignment.CenterVertically) {
-                Text(vm.connection,color=Muted,fontSize=13.sp)
-                Spacer(Modifier.width(10.dp))
-                Icon(icons.Refresh,"Reconectar",tint=Mint,modifier=Modifier.size(17.dp))
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (vm.rows.isNotEmpty()) Messages(vm)
-            else if (vm.ready && !vm.busy) Welcome(vm)
+    Box(Modifier.fillMaxSize()) {
+        val density=LocalDensity.current
+        var headerHeight by remember { mutableStateOf(74.dp) }
+        var footerHeight by remember { mutableStateOf(116.dp) }
+        if (vm.rows.isNotEmpty()) {
+            Messages(vm,headerHeight,footerHeight)
+            // Paint over the list, below the controls. The fade has no touch target.
+            Spacer(Modifier.fillMaxWidth().height(headerHeight+32.dp).background(Brush.verticalGradient(
+                0f to Bg, .28f to Bg.copy(.88f), .55f to Bg.copy(.68f),
+                .77f to Bg.copy(.30f), 1f to Bg.copy(0f)
+            )))
+            Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(footerHeight+18.dp)
+                .background(Brush.verticalGradient(0f to Bg.copy(0f), .55f to Bg.copy(.15f), 1f to Bg.copy(.65f))))
+        } else Box(Modifier.fillMaxSize().padding(top=headerHeight,bottom=footerHeight)) {
+            if (vm.ready && !vm.busy) Welcome(vm)
             else CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp),strokeWidth=2.dp)
         }
-        val state = vm.state
-        val status = when {
-            state.optBoolean("terminalLocked") -> "Otro móvil está usando esta terminal"
-            state.optBoolean("compacting") -> "Compactando contexto"
-            state.optBoolean("bash") -> "Ejecutando en el servidor"
-            state.str("retry").isNotBlank() -> state.str("retry")
-            vm.busy -> "Pi está trabajando"
-            else -> ""
-        }
-        if (status.isNotBlank()) {
-            Row(Modifier.padding(start=22.dp,end=18.dp,bottom=6.dp).fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth=2.dp)
-                Spacer(Modifier.width(11.dp))
-                Text(status, color=Muted,fontSize=14.sp,modifier=Modifier.weight(1f))
-                if (state.optBoolean("streaming")) {
-                    Text(if (vm.mode=="steer") "Redirigir ▾" else "En cola ▾",color=Mint,fontSize=13.sp,
-                        modifier=Modifier.clickable {vm.show("queue")}.padding(6.dp))
+        Column(Modifier.fillMaxWidth().onSizeChanged {headerHeight=with(density){it.height.toDp()}}
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+            Header(vm)
+            if(vm.starting) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Ink,trackColor=Surface)
+            if (!vm.ready) {
+                Row(Modifier.fillMaxWidth().background(Raised).clickable { vm.connect() }.padding(9.dp),
+                    horizontalArrangement=Arrangement.Center, verticalAlignment=Alignment.CenterVertically) {
+                    Text(vm.connection,color=Muted,fontSize=13.sp)
+                    Spacer(Modifier.width(10.dp))
+                    Icon(icons.Refresh,"Reconectar",tint=Mint,modifier=Modifier.size(17.dp))
                 }
             }
         }
-        (state.strings("widgets") + state.strings("queued")).takeLast(3).forEach {
-            Text(it,color=Lavender,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,
-                modifier=Modifier.padding(horizontal=20.dp,vertical=3.dp).clickable {vm.show("queue")})
-        }
-        if (vm.notice.isNotBlank()) {
-            LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
-            Row(Modifier.padding(horizontal=12.dp,vertical=5.dp).fillMaxWidth().background(Raised,RoundedCornerShape(15.dp)),
-                verticalAlignment=Alignment.CenterVertically) {
-                Text(vm.notice, Modifier.weight(1f).padding(12.dp),fontSize=14.sp,color=Ink,maxLines=5)
-                Action(icons.Close,"Cerrar aviso") {vm.notice=""}
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .onSizeChanged {footerHeight=with(density){it.height.toDp()}}) {
+            val state = vm.state
+            val status = when {
+                state.optBoolean("terminalLocked") -> "Otro móvil está usando esta terminal"
+                state.optBoolean("compacting") -> "Compactando contexto"
+                state.optBoolean("bash") -> "Ejecutando en el servidor"
+                state.str("retry").isNotBlank() -> state.str("retry")
+                vm.busy -> "Pi está trabajando"
+                else -> ""
             }
-        }
-        Composer(vm) {
-            if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.record()
-            else mic.launch(Manifest.permission.RECORD_AUDIO)
+            if (status.isNotBlank()) {
+                Row(Modifier.padding(start=12.dp,end=12.dp,bottom=6.dp).fillMaxWidth()
+                        .background(Surface.copy(.96f),CircleShape).padding(horizontal=14.dp,vertical=5.dp), verticalAlignment=Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth=2.dp)
+                    Spacer(Modifier.width(11.dp))
+                    Text(status, color=Muted,fontSize=14.sp,modifier=Modifier.weight(1f))
+                    if (state.optBoolean("streaming")) {
+                        Text(if (vm.mode=="steer") "Redirigir ▾" else "En cola ▾",color=Mint,fontSize=13.sp,
+                            modifier=Modifier.clickable {vm.show("queue")}.padding(6.dp))
+                    }
+                }
+            }
+            (state.strings("widgets") + state.strings("queued")).takeLast(3).forEach {
+                Text(it,color=Lavender,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,
+                    modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp).background(Surface,RoundedCornerShape(14.dp))
+                            .clickable {vm.show("queue")}.padding(horizontal=10.dp,vertical=4.dp))
+            }
+            if (vm.notice.isNotBlank()) {
+                LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
+                Row(Modifier.padding(horizontal=12.dp,vertical=5.dp).fillMaxWidth().background(Raised,RoundedCornerShape(15.dp)),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Text(vm.notice, Modifier.weight(1f).padding(12.dp),fontSize=14.sp,color=Ink,maxLines=5)
+                    Action(icons.Close,"Cerrar aviso") {vm.notice=""}
+                }
+            }
+            Composer(vm) {
+                if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.record()
+                else mic.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
     if (vm.dialog.isNotBlank()) Dialogs(vm)
@@ -122,8 +144,8 @@ private fun Header(vm:Chat) {
             Action(icons.Menu,"Conversaciones") {if(enabled) vm.show("chats") else vm.pickServer=true}
             Action(icons.PostAdd,"Nuevo chat",enabled=enabled) {vm.open(vm.project)}
         }
-        Column(Modifier.weight(1f).padding(horizontal=6.dp).clip(RoundedCornerShape(24.dp))
-            .clickable(enabled=enabled){vm.show("models")}.padding(vertical=4.dp),
+        Column(Modifier.weight(1f).padding(horizontal=6.dp).bubble()
+            .clickable(enabled=enabled){vm.show("models")}.padding(vertical=5.dp,horizontal=6.dp),
             horizontalAlignment=Alignment.CenterHorizontally) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
                 Box(Modifier.size(18.dp),contentAlignment=Alignment.Center) {

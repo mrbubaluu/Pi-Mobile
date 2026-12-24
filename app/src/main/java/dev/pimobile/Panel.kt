@@ -39,6 +39,7 @@ private val titles = mapOf(
 fun Panel(vm:Chat) {
     val page=vm.sheet
     if(page=="workspace") { ProjectScreen(vm,vm.workspace);return }
+    if(page=="newProject") { ProjectPickerScreen(vm);return }
     val s=vm.state
     val close={vm.sheet=""}
     val back={vm.previous()}
@@ -66,6 +67,7 @@ fun Panel(vm:Chat) {
                         Group {
                             Option(icons.Dns,"Servidores",vm.server.name){vm.pickServer=true}
                             Option(icons.Add,"Nuevo chat",vm.project,tone=Mint) {vm.open(vm.project)}
+                            Option(icons.CreateNewFolder,"Nuevo proyecto",tone=Mint){vm.pickFolder()}
                             Option(icons.FolderOpen,"Cambiar proyecto") {vm.show("projects")}
                         }
                         Section("Recientes")
@@ -81,7 +83,10 @@ fun Panel(vm:Chat) {
                     }
                 }
                 "projects" -> {
-                    item {Section("Abre un chat nuevo en la carpeta elegida")}
+                    item {
+                        Group { Option(icons.CreateNewFolder,"Nuevo proyecto","Elegir o crear una carpeta en el servidor",tone=Mint){vm.pickFolder()} }
+                        Section("Proyectos de "+vm.server.name)
+                    }
                     item {
                         Group { vm.projects.forEach {Option(icons.FolderOpen,it,selected=it==vm.project) {vm.open(it)}} }
                     }
@@ -194,6 +199,7 @@ fun Panel(vm:Chat) {
                 "commands" -> {
                     item {
                         Group {
+                            Option(icons.CreateNewFolder,"Nuevo proyecto","Elegir o crear una carpeta",tone=Mint){vm.pickFolder()}
                             Option(icons.Terminal,"Modo nativo","Pi o terminal Bash",tone=Mint){vm.show("native")}
                             ProjectLinks(vm)
                             Option(icons.Code,"Ejecutar un comando","! incluye la salida en el contexto. !! la excluye.") {

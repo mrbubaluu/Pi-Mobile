@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import android.widget.TextView
@@ -35,7 +36,7 @@ import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import kotlinx.coroutines.launch
 
 @Composable
-fun Messages(vm:Chat) = key(vm.current) {
+fun Messages(vm:Chat,headerHeight:Dp,footerHeight:Dp) = key(vm.current) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val showDown by remember { derivedStateOf {list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 100} }
@@ -45,7 +46,7 @@ fun Messages(vm:Chat) = key(vm.current) {
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(),state=list,reverseLayout=true,
-            contentPadding=PaddingValues(horizontal=18.dp,vertical=14.dp),
+            contentPadding=PaddingValues(start=18.dp,end=18.dp,top=headerHeight+16.dp,bottom=footerHeight+14.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
             items(vm.rows.asReversed(),key={it.str("id")}) { row ->
                 when(row.str("role")) {
@@ -64,7 +65,7 @@ fun Messages(vm:Chat) = key(vm.current) {
         if (showDown) SmallFloatingActionButton(
             onClick={scope.launch {list.animateScrollToItem(0)}},
             shape=CircleShape,containerColor=Raised,contentColor=Ink,
-            modifier=Modifier.align(Alignment.BottomCenter).padding(6.dp)
+            modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=footerHeight+6.dp)
         ) {Icon(icons.ArrowDownward,"Último mensaje")}
     }
 }

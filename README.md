@@ -1,6 +1,6 @@
 # Pi Mobile
 
-**0.4.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
+**0.5.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
 
 Controla Pi en tus servidores desde un chat de Android. Puedes dictar en español, seguir herramientas mientras se ejecutan, revisar el código y los cambios de Git, consultar el consumo del proveedor o abrir una terminal real. Una misma APK admite varios servidores de Tailscale y cada servidor puede autorizar varios móviles por separado.
 
@@ -11,17 +11,19 @@ Controla Pi en tus servidores desde un chat de Android. Puedes dictar en españo
   <img src="docs/capturas/usage.png" width="23%" alt="Saldo de ejemplo del proveedor">
 </p>
 
-[Primer uso](#primer-uso) · [Segundo servidor](#instalar-en-otro-servidor) · [Dispositivos](#servidores-y-dispositivos) · [Git](#git) · [Explorador](#explorador-de-archivos) · [Créditos](#uso-y-créditos) · [Terminal](#modo-nativo) · [Dictado](#dictado-local) · [Compilar](#compilar-la-apk) · [Diagnóstico](#diagnóstico)
+[Primer uso](#primer-uso) · [Crear un proyecto](#crear-un-proyecto) · [Segundo servidor](#instalar-en-otro-servidor) · [Dispositivos](#servidores-y-dispositivos) · [Git](#git) · [Explorador](#explorador-de-archivos) · [Créditos](#uso-y-créditos) · [Terminal](#modo-nativo) · [Dictado](#dictado-local) · [Compilar](#compilar-la-apk) · [Diagnóstico](#diagnóstico)
 
 ## Primer uso
 
-1. Activa Tailscale en el móvil y en el servidor. Instala `out/Pi-Mobile.apk` desde una fuente de confianza. Si vienes de 0.3.0, instala la actualización encima de la versión anterior para conservar la vinculación. La firma de la APK debe ser la misma.
+1. Activa Tailscale en el móvil y en el servidor. Instala `out/Pi-Mobile.apk` desde una fuente de confianza. Si vienes de 0.3.0 o 0.4.0, instala la actualización encima de la versión anterior para conservar la vinculación. La firma de la APK debe ser la misma.
 2. Si el servidor ya está en el selector, selecciónalo. Para uno nuevo sigue [la instalación](#instalar-en-otro-servidor). Elige **Cambiar o añadir servidor** en la pantalla de vinculación o **Opciones de Pi → Servidores** desde el chat.
 3. En el servidor ejecuta `~/.local/bin/pi-mobile pair`. Escribe el código de ocho dígitos en Android y pulsa **Vincular dispositivo**. Si ya tenías una sesión válida, entrarás directamente.
-4. Escoge un proyecto desde **Conversaciones → Cambiar proyecto**. Prueba «Dime en qué carpeta estás y qué archivos hay. No cambies nada». Toca cada herramienta para ver argumentos y resultados.
+4. Escoge un proyecto desde **Conversaciones → Cambiar proyecto** o crea uno con **Nuevo proyecto**. Prueba «Dime en qué carpeta estás y qué archivos hay. No cambies nada». Toca cada herramienta para ver argumentos y resultados.
 5. Con el micrófono, graba hasta dos minutos. Al confirmar la grabación aparecerá el texto transcrito en el borrador. Revísalo y envíalo con la flecha.
 
-El menú **+** y **Opciones de Pi** dan acceso al explorador, Git y las dos terminales. Los atajos `/git`, `/ide`, `/files` y `/usage` abren las pantallas del móvil sin consumir una petición de inferencia.
+El menú **+** y **Opciones de Pi** dan acceso al explorador, Git y las dos terminales. Los atajos `/project`, `/git`, `/ide`, `/files` y `/usage` abren las pantallas del móvil sin consumir una petición de inferencia.
+
+Los mensajes se desplazan por detrás de la cabecera y del cuadro de escritura flotante. Toca la flecha hacia abajo para volver al último mensaje. Si escribes varias líneas, la flecha y el espacio al final del chat se ajustan a la altura del borrador.
 
 ### Arquitectura
 
@@ -101,7 +103,7 @@ systemctl --user status pi-mobile.service --no-pager
 
 Para incluir dictado local desde el principio usa `scripts/install.sh --server-only "$HOME/workbench"`. También puedes ejecutar esta variante más adelante para activarlo. Descargará los modelos y creará un entorno Python. El instalador vuelve a iniciar el servicio. Hazlo cuando no haya tareas ni terminales en curso.
 
-En la primera instalación puedes pasar varias carpetas existentes con rutas absolutas y nombres finales distintos. Sin argumentos se crea `~/workbench`. Para añadir un proyecto después, edita únicamente el objeto `projects` de `~/.config/pi-mobile/config.json` y reinicia el servicio. Por ejemplo, este fragmento representa dos carpetas.
+En la primera instalación puedes pasar varias carpetas existentes con rutas absolutas y nombres finales distintos. Sin argumentos se crea `~/workbench`. Para añadir un proyecto después usa [Nuevo proyecto](#crear-un-proyecto) desde Android. Si prefieres configurarlo manualmente, edita únicamente el objeto `projects` de `~/.config/pi-mobile/config.json` y reinicia el servicio. Por ejemplo, este fragmento representa dos carpetas.
 
 ```json
 {
@@ -141,6 +143,29 @@ Conserva el resto de campos de ese archivo. Una segunda ejecución del instalado
 ~/.local/bin/pi-mobile revoke --all
 ```
 
+## Crear un proyecto
+
+<p>
+  <img src="docs/capturas/new-project.png" width="27%" alt="Selector de carpetas del servidor">
+  <img src="docs/capturas/file-tree.png" width="27%" alt="Árbol de archivos del proyecto">
+  <img src="docs/capturas/floating.png" width="27%" alt="Mensajes bajo la cabecera y el compositor flotantes">
+</p>
+
+1. Abre **Conversaciones → Nuevo proyecto**, pulsa **+ → Nuevo proyecto** o escribe `/project`. Aparece la carpeta personal del usuario del servidor seleccionado. Puedes comenzar en otra ubicación escribiendo, por ejemplo, `/project /srv/proyectos`.
+2. Pulsa la flecha de una carpeta para desplegar sus subcarpetas sin cambiar la selección. Toca el **nombre** para entrar. Las líneas verticales y las sangrías indican los niveles del árbol. La ruta de arriba indica la ubicación elegida.
+3. Para empezar desde cero pulsa **Nueva carpeta**, escribe un nombre y toca **Crear y entrar**. Repite el paso si necesitas crear varios niveles. Si ya existe la carpeta, entra en ella directamente.
+4. Pulsa **Usar esta carpeta**, revisa el nombre del proyecto y toca **Guardar y abrir**. Se abrirá un nuevo chat en ese directorio. Si ya estaba registrado, verás **Abrir** con su nombre.
+
+Crear una carpeta la guarda inmediatamente en disco, incluso si luego cierras el selector. Registrar el proyecto guarda su nombre y su ruta en la configuración del servidor, actualiza los móviles conectados y conserva el resto de los proyectos. El servicio sigue en marcha. El nombre del proyecto puede ser distinto al de la carpeta. El registro deja intactos los archivos existentes y no inicializa un repositorio Git.
+
+### Navegar por el servidor
+
+- La casa lleva a la carpeta personal y la carpeta con estrella al proyecto activo. El ojo alterna los directorios ocultos. **Carpeta superior** sube un nivel. Pulsa `/` en la ruta para volver a la raíz del sistema.
+- Toca el lápiz o la ruta del servidor para escribir una ruta absoluta o una que empiece por `~/`. El filtro busca nombres entre las carpetas del nivel actual. La flecha superior izquierda vuelve a la ubicación anterior.
+- El selector solo lista directorios y respeta los permisos del usuario de Linux. En carpetas sin permiso de escritura puedes navegar, pero no aparece **Nueva carpeta**. Se omiten enlaces simbólicos, directorios virtuales como `/proc`, `/sys` y `/dev`, y rutas protegidas como `.ssh`, `.config`, `.pi` y `.git`. En ubicaciones con más de 2500 subdirectorios usa la ruta directa.
+- Las carpetas nuevas se crean con permisos privados del usuario del servicio. Los demás móviles vinculados usan esa misma cuenta. Verifica el servidor y la ubicación antes de guardar. La app impide reemplazar un archivo o proyecto existente y comprueba que la carpeta seleccionada siga siendo la misma antes de escribir.
+- Si quieres usar como proyecto una subcarpeta del explorador de archivos, entra en ella y toca el icono de carpeta con el signo **+**. Podrás guardarla o crear otra dentro.
+
 ## Git
 
 Pulsa **+ → Git** o escribe `/git`. La vista usa el repositorio del proyecto. Si la carpeta contiene varios repositorios directos, toca el nombre para elegir uno. Los cambios se consultan en el servidor, sin enviar archivos al proveedor.
@@ -160,7 +185,7 @@ Si cambia el índice o el contenido de texto revisado, actualiza el diff antes d
 
 ## Explorador de archivos
 
-En **+ → Explorador de archivos**, `/ide` o `/files`, toca una carpeta y usa la ruta de arriba para volver a cualquiera de sus niveles. El icono del ojo muestra archivos ocultos. Escribe un nombre y pulsa la lupa para buscar en las subcarpetas. La búsqueda omite carpetas de dependencias y compilación frecuentes. El visor conserva accesos a los seis archivos recientes del proyecto.
+En **+ → Explorador de archivos**, `/ide` o `/files`, pulsa las flechas para expandir varias ramas del árbol a la vez. Toca el nombre de una carpeta para entrar o el de un archivo para abrirlo. Usa la ruta de arriba para volver a cualquiera de sus niveles. El icono del ojo muestra archivos ocultos. Escribe un nombre y pulsa la lupa para buscar en las subcarpetas. La búsqueda omite carpetas de dependencias y compilación frecuentes. El visor conserva accesos a los seis archivos recientes del proyecto.
 
 - El visor de solo lectura ofrece numeración, resaltado básico de sintaxis, ajuste de línea, tamaño de texto, copia y búsqueda. Con `:42` en la búsqueda puedes saltar a la línea 42 de un archivo.
 - **Ver cambios de Git** abre el diff si lo hay. **Revisar con Pi** añade la ruta a un borrador de chat que puedes editar antes de enviar.
@@ -269,7 +294,9 @@ systemctl --user disable --now pi-mobile.service
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
 
-Pi Mobile 0.4.0 adapta el registro de modelos, OAuth, las respuestas de herramientas y la cola a Pi 1.11.0. El chat espera el evento `agent_settled` para dar un turno por terminado. Los niveles de razonamiento proceden del modelo activo. Los comandos nativos se obtienen del Pi instalado. Las integraciones están descritas en la documentación de [RPC](https://docs.earendil.com/pi/latest/rpc), [eventos JSON](https://docs.earendil.com/pi/latest/json) y [ajustes](https://docs.earendil.com/pi/latest/settings). Si cambias de versión, repite las pruebas. Algunos módulos internos del paquete npm pueden cambiar.
+Pi Mobile 0.5.0 añade la selección y creación de directorios en el servidor. Actualiza el puente en cada equipo para activar esa función.
+
+Desde la versión 0.4.0, Pi Mobile adapta el registro de modelos, OAuth, las respuestas de herramientas y la cola a Pi 1.11.0. El chat espera el evento `agent_settled` para dar un turno por terminado. Los niveles de razonamiento proceden del modelo activo. Los comandos nativos se obtienen del Pi instalado. Las integraciones están descritas en la documentación de [RPC](https://docs.earendil.com/pi/latest/rpc), [eventos JSON](https://docs.earendil.com/pi/latest/json) y [ajustes](https://docs.earendil.com/pi/latest/settings). Si cambias de versión, repite las pruebas. Algunos módulos internos del paquete npm pueden cambiar.
 
 ## Compilar la APK
 
@@ -302,7 +329,7 @@ npm test --prefix server
 ./gradlew testDebugUnitTest
 ```
 
-La integración del servidor inicia Pi real con un proveedor SSE local, configuración temporal y certificado efímero. Prueba las herramientas, la cola, reconexión, proveedores, preferencias, árbol, bifurcación, terminal, revocación, cuotas, acceso a archivos y operaciones Git. Las pruebas ordinarias no necesitan credenciales de un proveedor. Android genera capturas en `app/build/screens`.
+Las pruebas de directorios crean proyectos en carpetas temporales y comprueban persistencia tras reinicio, permisos de creación, duplicados, rutas obsoletas, enlaces y sincronización de clientes. La integración del servidor inicia Pi real con un proveedor SSE local, configuración temporal y certificado efímero. Prueba las herramientas, la cola, reconexión, proveedores, preferencias, árbol, bifurcación, terminal, revocación, cuotas, acceso a archivos y operaciones Git. Las pruebas ordinarias no necesitan credenciales de un proveedor. Android genera capturas en `app/build/screens`.
 
 El ensayo opcional `livePty` se omite si falta `PI_TEST_ACCESS_FILE`. Requiere un archivo temporal que contenga un token de dispositivo desechable del servidor incorporado en la compilación. Consulta el uso real del proveedor y abre Pi y Bash. Con `PI_TEST_PROJECT` también abre un repositorio con README e historial. Revoca el token de prueba y elimina el archivo después del ensayo. Evita publicar capturas o informes de sesiones reales.
 
@@ -327,6 +354,6 @@ El bundle conserva las referencias y el historial de Git. El ZIP contiene una in
 | Pi no arranca o falta el registro de proveedores | Comprueba que la instalación npm y el binario de `config.json` corresponden a Pi 1.11.0 y que el proyecto existe. Consulta el diario de systemd. |
 | La terminal no recibe pantalla | Actualiza ambos extremos. Espera al final del turno, pulsa **Reconectar** o comprueba si la terminal la está utilizando otro dispositivo. |
 | Falta el micrófono | Un servidor instalado con `--no-voice` oculta el botón. Para usarlo instala el puente con voz y concede el permiso de micrófono a Android. |
-| Git aparece vacío | Comprueba la carpeta del chat y `git status` en ella. Si el repositorio está a mayor profundidad, añádelo a `projects`. |
+| Git aparece vacío | Comprueba la carpeta del chat y `git status` en ella. Si el repositorio está a mayor profundidad, elige su carpeta desde **Nuevo proyecto**. |
 | No aparece un saldo | Comprueba el proveedor activo, sus permisos y su panel de cuenta. Para una URL personalizada solo se muestran datos locales. |
 | Un cambio de ajustes no se aplica | Recarga Pi en el chat. La selección de modelo de una sesión existente puede prevalecer sobre el valor por defecto. |

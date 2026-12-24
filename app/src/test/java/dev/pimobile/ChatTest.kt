@@ -184,9 +184,7 @@ class ChatTest {
         store.edit().clear().commit()
     }
 
-    @Test fun nativeViewRendersRealFrameAndAcceptsKeys() {
-        val vm=Chat(ApplicationProvider.getApplicationContext())
-        val frame=JSONObject(javaClass.getResourceAsStream("/pi-settings.json")!!.bufferedReader().readText())
+    private fun collectWire(vm:Chat):List<JSONObject> {
         val wire=mutableListOf<JSONObject>()
         val fake=object:okhttp3.WebSocket {
             override fun request()=okhttp3.Request.Builder().url("https://localhost").build()
@@ -197,6 +195,98 @@ class ChatTest {
             override fun cancel(){}
         }
         Chat::class.java.getDeclaredField("socket").apply { isAccessible=true; set(vm,fake) }
+        return wire
+    }
+
+    @Test fun folderTreeAndProjectCreation() {
+        val vm=Chat(ApplicationProvider.getApplicationContext(),ServerProfile("demo","Estudio","100.72.10.11:8787",""))
+        val wire=collectWire(vm)
+        vm.paired=true
+        vm.ready=true
+        vm.projectPathsReady=true
+        vm.projects=listOf("Móvil")
+        vm.projectPaths=JSONObject().put("Móvil","/home/demo/Proyectos/Móvil")
+        vm.state=JSONObject("""{"project":"Móvil","id":"session"}""")
+        render(vm)
+        fun answer(json:String) {
+            ui.runOnIdle {
+                val sent=wire.last()
+                val reply=JSONObject().put("request",sent.str("request")).put("result",JSONObject(json))
+                if(sent.str("type")=="project_dir") vm.picker.receive(reply) else vm.workspace.receive(reply)
+            }
+        }
+        ui.onNodeWithContentDescription("Conversaciones").performClick()
+        ui.onNodeWithText("Nuevo proyecto").performClick()
+        check(wire.last().str("path")=="~")
+        answer("""{"path":"/home/demo","name":"demo","stamp":"1","writable":true,"parent":"/home","folders":["Documentos","Proyectos","Recursos",".local"]}""")
+        ui.onNodeWithText(".local").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Desplegar Proyectos").performClick()
+        answer("""{"path":"/home/demo/Proyectos","folders":["Android","Móvil","Web"]}""")
+        ui.onNodeWithText("Android").assertIsDisplayed()
+        check(vm.picker.path=="/home/demo")
+        screen("new-project")
+        ui.onNodeWithContentDescription("Contraer Proyectos").performClick()
+        ui.onNodeWithText("Android").assertDoesNotExist()
+        ui.onNodeWithText("Proyectos").performClick()
+        answer("""{"path":"/home/demo/Proyectos","name":"Proyectos","stamp":"2","writable":true,"parent":"/home/demo","folders":["Android","Móvil","Web"]}""")
+        ui.onNodeWithText("Nueva carpeta").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("../web")
+        ui.onNodeWithText("Crear y entrar").assertIsNotEnabled()
+        ui.onNode(hasSetTextAction()).performTextReplacement("Mi tienda")
+        ui.onNodeWithText("Crear y entrar").performClick()
+        check(wire.last().str("op")=="mkdir" && wire.last().str("stamp")=="2")
+        answer("""{"path":"/home/demo/Proyectos/Mi tienda","name":"Mi tienda","stamp":"3","writable":true,"parent":"/home/demo/Proyectos","folders":[]}""")
+        ui.onNodeWithText("Usar esta carpeta").performClick()
+        ui.onNode(hasSetTextAction()).performTextReplacement("Tienda")
+        ui.onNodeWithText("Guardar y abrir").performClick()
+        check(wire.last().str("op")=="register" && wire.last().str("name")=="Tienda")
+        answer("""{"project":"Tienda","created":true}""")
+        check(wire.last().str("type")=="open" && wire.last().str("project")=="Tienda")
+        ui.runOnIdle {vm.ready=true;vm.show("files")}
+        answer("""{"path":"","items":[{"name":"app","path":"app","dir":true},{"name":"server","path":"server","dir":true},{"name":"README.md","path":"README.md","dir":false}]}""")
+        ui.onNodeWithContentDescription("Desplegar app").performClick()
+        answer("""{"path":"app","items":[{"name":"src","path":"app/src","dir":true},{"name":"build.gradle","path":"app/build.gradle","dir":false}]}""")
+        ui.onNodeWithContentDescription("Desplegar src").performClick()
+        answer("""{"path":"app/src","items":[{"name":"main","path":"app/src/main","dir":true},{"name":"test","path":"app/src/test","dir":true}]}""")
+        screen("file-tree")
+        ui.onNodeWithText("build.gradle").performClick()
+        check(wire.last().str("path")=="app/build.gradle" && wire.last().str("op")=="read")
+    }
+
+    @Test fun chatScrollsUnderFloatingControls() {
+        val vm=Chat(ApplicationProvider.getApplicationContext(),ServerProfile("demo","Estudio","100.72.10.11:8787",""))
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"project":"Mi tienda","id":"scroll","model":{"name":"GPT-6 Luna"}}""")
+        for(i in 0..15) {
+            val text=when(i%3) {
+                0->"He revisado los archivos de la tienda. El catálogo y el carrito ya comparten la misma lista de productos. También he actualizado el resumen de cada pedido."
+                1->"Enséñame los cambios del catálogo."
+                else->"Añadí una vista para comparar precios y una búsqueda por categorías. Puedes abrir el explorador y revisar el archivo del catálogo."
+            }
+            vm.rows.add(JSONObject().put("id","row"+i).put("role",if(i%3==1) "user" else "assistant").put("text",text))
+        }
+        render(vm)
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        ui.onNodeWithContentDescription("Último mensaje").assertIsDisplayed()
+        screen("floating")
+        val arrow=ui.onNodeWithContentDescription("Último mensaje").fetchSemanticsNode().boundsInRoot
+        val editor=ui.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        check(arrow.bottom<editor.top)
+        ui.runOnIdle {vm.draft="Primera línea\nSegunda línea\nTercera línea"}
+        val raised=ui.onNodeWithContentDescription("Último mensaje").fetchSemanticsNode().boundsInRoot
+        check(raised.top<arrow.top)
+        ui.onNodeWithContentDescription("Último mensaje").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("Último mensaje").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Conversaciones").performClick()
+        ui.onNodeWithText("Nuevo proyecto").assertIsDisplayed()
+    }
+
+    @Test fun nativeViewRendersRealFrameAndAcceptsKeys() {
+        val vm=Chat(ApplicationProvider.getApplicationContext())
+        val frame=JSONObject(javaClass.getResourceAsStream("/pi-settings.json")!!.bufferedReader().readText())
+        val wire=collectWire(vm)
         vm.paired=true
         vm.ready=true
         vm.state=JSONObject("""{"project":"lab","id":"session","native":true,"terminalKind":"pi"}""")
@@ -333,6 +423,12 @@ class ChatTest {
             if(!testProject.isNullOrBlank()) {
                 ui.runOnIdle {vm.open(testProject)}
                 waitFor {vm.ready && vm.project==testProject}
+                ui.runOnIdle {vm.pickFolder(vm.projectPaths.str(testProject))}
+                waitFor {!vm.picker.loading && vm.picker.path.isNotEmpty()}
+                check(vm.picker.existing==testProject)
+                ui.onNodeWithContentDescription("Desplegar app").performClick()
+                waitFor {!vm.picker.tree.loading && vm.picker.tree.expanded.isNotEmpty()}
+                ui.onNodeWithContentDescription("Cerrar").performClick()
                 ui.runOnIdle {vm.show("files")}
                 val b=vm.workspace
                 waitFor {!b.loading && b.folder.has("items")}

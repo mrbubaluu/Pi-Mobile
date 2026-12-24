@@ -72,7 +72,12 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.BLACK))
         setContent {
             MaterialTheme(colorScheme=PiColors) {
-                Box(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) {
+                val vm=fleet.chat
+                val underStatusBar=vm!=null && vm.paired && !vm.pickServer && vm.sheet.isEmpty() &&
+                    !vm.state.optBoolean("native") && vm.dialog !in listOf("provider","preference","oauth")
+                val insets=if(underStatusBar) WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom)
+                    else WindowInsets.safeDrawing
+                Box(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(insets)) {
                     FleetScreen(fleet)
                 }
             }

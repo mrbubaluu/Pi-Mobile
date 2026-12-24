@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 class ProjectBrowser(private val vm:Chat) {
+    val tree=DirectoryTree(vm,false)
     var tab by mutableStateOf("Archivos")
     var dir by mutableStateOf("")
     var hidden by mutableStateOf(false)
@@ -44,6 +45,7 @@ class ProjectBrowser(private val vm:Chat) {
     }
 
     fun disconnect() {
+        tree.reset()
         if(loading) error=if(writing) "Conexión perdida. Actualiza Git antes de repetir la acción." else "Se interrumpió la consulta. Pulsa Actualizar."
         loading=false
         writing=false
@@ -72,6 +74,7 @@ class ProjectBrowser(private val vm:Chat) {
     }
     fun list(path:String,term:String="") {
         if(loading) return
+        tree.reset()
         query=term
         search=term
         detail=JSONObject()
@@ -105,6 +108,7 @@ class ProjectBrowser(private val vm:Chat) {
     fun commit() = fetch("commit","confirm" to true,"version" to status.str("version"),"message" to message.trim())
 
     fun receive(msg:JSONObject) {
+        if(tree.receive(msg)) return
         if(!loading || request!=msg.str("request")) return
         loading=false
         writing=false

@@ -60,7 +60,7 @@ fun ProjectScreen(vm:Chat,b:ProjectBrowser) {
             b.hasDetail->key(b.filePath,b.gitPath,b.detail.str("id")) {
                 SourceViewer(b,writeAllowed){confirm(if(b.detail.str("area")=="index") "Retirar del índice" else "Preparar archivo")}
             }
-            b.tab=="Archivos"->FileTree(b)
+            b.tab=="Archivos"->FileTree(b,vm)
             else->GitView(b,writeAllowed){confirm("Crear commit")}
         }
     }
@@ -89,8 +89,9 @@ fun ProjectScreen(vm:Chat,b:ProjectBrowser) {
 }
 
 @Composable
-private fun FileTree(b:ProjectBrowser) {
+private fun FileTree(b:ProjectBrowser,vm:Chat) {
     val items=b.folder.objects("items")
+    val tree=b.tree
     val parts=b.dir.split('/').filter {it.isNotBlank()}
     val scroll=rememberScrollState()
     LaunchedEffect(b.dir) {scroll.scrollTo(scroll.maxValue)}
@@ -101,6 +102,10 @@ private fun FileTree(b:ProjectBrowser) {
                 Text("›",color=Muted)
                 Text(part,Modifier.clickable {b.list(parts.take(i+1).joinToString("/"))}.padding(9.dp),color=Ink,fontSize=14.sp)
             }
+        }
+        Action(icons.CreateNewFolder,"Nuevo proyecto desde aquí",Mint,enabled=!b.loading) {
+            val root=vm.projectPaths.str(vm.project).trimEnd('/')
+            vm.pickFolder(root+"/"+b.dir)
         }
         Action(if(b.hidden) icons.Visibility else icons.VisibilityOff,"Archivos ocultos",if(b.hidden) Mint else Muted,enabled=!b.loading){
             b.hidden=!b.hidden;b.list(b.dir,b.query)
@@ -119,10 +124,15 @@ private fun FileTree(b:ProjectBrowser) {
             }
         }
     }
+    if(tree.error.isNotBlank()) Text(tree.error,Modifier.padding(8.dp),color=Red,fontSize=14.sp)
     key(b.dir,b.folder) {
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=32.dp)) {
             if(items.isEmpty() && !b.loading && b.error.isEmpty()) item {Section("No hay archivos visibles")}
-            items(items) {file->
+            if(items.all {it.str("path").substringBeforeLast('/',"")==b.dir}) {
+                directoryRows(tree,nodes(b.folder,false,b.hidden),b.hidden,vm.ready && !b.loading) {
+                    if(it.directory) b.list(it.path) else b.read(it.path)
+                }
+            } else items(items) {file->
                 val folder=file.optBoolean("dir")
                 val path=file.str("path")
                 val parent=path.substringBeforeLast('/',"")

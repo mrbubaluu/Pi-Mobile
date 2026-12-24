@@ -29,6 +29,9 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     var fetchingUsage by mutableStateOf(false)
     var workspace by mutableStateOf(ProjectBrowser(this))
         private set
+    val picker=ProjectPicker(this)
+    var projectPaths by mutableStateOf(JSONObject())
+    var projectPathsReady by mutableStateOf(false)
     val canChangeServer get() = !recording && !transcribing && !sending && !starting && !saving
     private var token = vault.read()
     private var socket: WebSocket? = null
@@ -134,6 +137,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             transcribing = false
             fetchingUsage=false
             workspace.disconnect()
+            picker.disconnect()
             if (code == 4003) {
                 forget()
                 connection = "Código incorrecto, caducado o acceso revocado"
@@ -157,6 +161,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         socket?.close(1000,null)
         socket = null
         vault.clear()
+        picker.disconnect()
+        projects=emptyList()
+        projectPaths=JSONObject()
+        projectPathsReady=false
         workspace=ProjectBrowser(this)
         usage=JSONObject()
         token = null
@@ -188,6 +196,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         if (socket?.send(msg.toString()) != true) {
             notice = "Sin conexión con el servidor"
             if(type=="workspace") workspace.disconnect()
+            if(type=="project_dir") picker.disconnect()
             sending = false
         }
     }
@@ -208,6 +217,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             val arg = message.substringAfter(" ", "").trim()
             when (cmd) {
                 "/new" -> { draft = ""; open(project); return }
+                "/project" -> { draft="";pickFolder(arg.ifBlank {"~"});return }
                 "/model" -> { draft = ""; show("models"); return }
                 "/resume" -> { draft = ""; show("chats"); return }
                 "/settings" -> { draft = ""; show("settings"); return }
@@ -257,6 +267,15 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         pending = UUID.randomUUID().toString()
         sending = true
         send("prompt","message" to message,"mode" to mode,"request" to pending)
+    }
+    fun pickFolder(location:String="~") {
+        if(!canChangeServer) {
+            sheet=""
+            notice="Espera a que termine el envío o la grabación"
+            return
+        }
+        show("newProject")
+        picker.start(location)
     }
     fun show(page:String) {
         path = if(sheet.isEmpty()) emptyList() else path+sheet
@@ -332,6 +351,11 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         loadingOlder = true
         send("older","before" to rows.first().str("id"))
     }
+    private fun updateProjects(msg:JSONObject) {
+        projects=msg.strings("projects")
+        projectPathsReady=msg.has("projectPaths")
+        projectPaths=msg.optJSONObject("projectPaths")?:JSONObject()
+    }
     private fun receive(msg:JSONObject) {
         when (msg.str("type")) {
             "welcome" -> {
@@ -346,12 +370,21 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                     }
                 }
                 paired = true
-                projects = msg.strings("projects")
+                updateProjects(msg)
+                if(projects.isEmpty()) {
+                    ready=true
+                    connection="En línea"
+                    sheet=""
+                    pickFolder()
+                    return
+                }
                 val last = vault.prefs.getString("project","")
                 val p = projects.firstOrNull { it == last } ?: projects.first()
                 open(p,if (p == last) vault.prefs.getString("session","").orEmpty() else "")
             }
             "missing" -> open(msg.str("project"))
+            "projects" -> updateProjects(msg)
+            "project_dir" -> picker.receive(msg)
             "snapshot" -> {
                 if(starting || state.optBoolean("native")) {
                     changedSettings=false
@@ -446,6 +479,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                     return
                 }
                 when (msg.str("action")) {
+                    "project_dir" -> {picker.receive(msg);return}
                     "workspace" -> {workspace.receive(msg);return}
                     "provider_usage" -> {fetchingUsage=false;usage=JSONObject().put("error",msg.str("error")); return}
                     "audio" -> transcribing = false
