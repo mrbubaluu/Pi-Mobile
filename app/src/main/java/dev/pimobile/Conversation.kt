@@ -1,5 +1,13 @@
 package dev.pimobile
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -56,7 +64,11 @@ fun Conversation(vm:Chat) {
     if (vm.dialog in listOf("provider","preference","oauth")) { ManageDialog(vm); return }
     if (vm.state.optBoolean("native")) { NativeScreen(vm); return }
     if (vm.sheet.isNotEmpty()) {
-        pages.SaveableStateProvider(vm.sheet) { Panel(vm) { editAvatar = true } }
+        key(vm.sheet) {
+            MenuEntrance {
+                pages.SaveableStateProvider(vm.sheet) { Panel(vm) { editAvatar = true } }
+            }
+        }
         if (editAvatar && vm.sheet == "theme") CallAvatarEditor(avatars, inCall = false) { editAvatar = false }
         vm.questions.firstOrNull()?.let { q -> key(q.str("id")) { Extension(vm,q) } }
         return
@@ -78,6 +90,16 @@ fun Conversation(vm:Chat) {
         }
     }
     val call = vm.call
+    var askedVoiceNotifications by rememberSaveable { mutableStateOf(false) }
+    val voiceNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(call, vm.recording) {
+        if ((call != null || vm.recording) && !askedVoiceNotifications &&
+            android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askedVoiceNotifications = true
+            voiceNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val focus = LocalFocusManager.current
     LaunchedEffect(vm.sheet,vm.dialog) {
         if (vm.sheet.isNotEmpty() || vm.dialog.isNotEmpty()) focus.clearFocus()
@@ -125,7 +147,9 @@ fun Conversation(vm:Chat) {
                 vm.busy -> "Pi está trabajando"
                 else -> ""
             }
-            if (status.isNotBlank()) {
+            AnimatedVisibility(visible=status.isNotBlank(),
+                enter=fadeIn(tween(160)) + expandVertically(tween(200, easing=FastOutSlowInEasing)),
+                exit=fadeOut(tween(120)) + shrinkVertically(tween(160))) {
                 Row(Modifier.padding(start=12.dp,end=12.dp,bottom=6.dp).fillMaxWidth()
                         .background(Surface.copy(.96f),CircleShape).padding(horizontal=14.dp,vertical=5.dp), verticalAlignment=Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth=2.dp)
@@ -134,7 +158,7 @@ fun Conversation(vm:Chat) {
                     if (state.optBoolean("streaming")) {
                         val label = if (vm.mode=="steer") "Redirigir" else "En cola"
                         Text(label + if (call==null) " ▾" else " ⇄",color=Mint,fontSize=13.sp,
-                            modifier=Modifier.clickable {
+                            modifier=Modifier.clickable(enabled=status.isNotBlank()) {
                                 if (call==null) vm.show("queue")
                                 else vm.mode = if (vm.mode=="steer") "followUp" else "steer"
                             }.padding(6.dp))
@@ -146,8 +170,10 @@ fun Conversation(vm:Chat) {
                     modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp).background(Surface,RoundedCornerShape(14.dp))
                             .clickable(enabled=call==null) {vm.show("queue")}.padding(horizontal=10.dp,vertical=4.dp))
             }
-            if (vm.notice.isNotBlank()) {
-                LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
+            if (vm.notice.isNotBlank()) LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
+            AnimatedVisibility(visible=vm.notice.isNotBlank(),
+                enter=fadeIn(tween(160)) + expandVertically(tween(200, easing=FastOutSlowInEasing)),
+                exit=fadeOut(tween(120)) + shrinkVertically(tween(160))) {
                 Row(Modifier.padding(horizontal=12.dp,vertical=5.dp).fillMaxWidth().background(Raised,RoundedCornerShape(15.dp)),
                     verticalAlignment=Alignment.CenterVertically) {
                     Text(vm.notice, Modifier.weight(1f).padding(12.dp),fontSize=14.sp,color=Ink,maxLines=5)
@@ -309,6 +335,7 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
     }
     val mint = Mint
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
+        .animateContentSize(tween(200, easing=FastOutSlowInEasing))
         .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
         if ((vm.recording || vm.transcribing) && vm.voicePreview.isNotBlank()) {
             Text(vm.voicePreview.takeLast(170), color=Muted, fontSize=15.sp, maxLines=4,

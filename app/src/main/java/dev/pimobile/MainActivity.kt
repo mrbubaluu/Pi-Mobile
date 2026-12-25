@@ -102,10 +102,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if(CompletionNotifications.visibleChat===visibleChat) CompletionNotifications.visibleChat=null
-        if (!isChangingConfigurations) fleet.chat?.let {
-            it.endCall()
-            it.stopRecording(false)
-        }
     }
 }
 

@@ -305,7 +305,7 @@ El **avatar de llamada** respira sobre el chat. La sombra es más intensa alrede
 
 Con **Importar GIF** puedes añadir hasta 12 GIF de hasta 8 MB y 1024 píxeles por lado. Tras elegir el archivo, arrástralo y ajusta el zoom en la vista previa circular. Pulsa **Guardar GIF** para añadirlo a la galería y ✓ para usarlo en la llamada. El recorte conserva la animación y se guarda solo en el móvil, sin modificar el GIF original.
 
-En **Administrar avatares**, dentro de **Personalizados**, puedes eliminar GIF antiguos de la galería sin borrar los archivos originales. Si eliminas el que está en uso, se vuelve a **Órbita azul**. Si el selector de Android cubre la app, la llamada se cierra como siempre; para importar antes de llamar, ve a **Opciones de Pi → Tema → Avatar de llamada**.
+En **Administrar avatares**, dentro de **Personalizados**, puedes eliminar GIF antiguos de la galería sin borrar los archivos originales. Si eliminas el que está en uso, se vuelve a **Órbita azul**. El selector de Android puede cubrir la app sin cerrar la llamada; para importar antes de llamar, ve a **Opciones de Pi → Tema → Avatar de llamada**.
 
 | Control | Efecto |
 | --- | --- |
@@ -315,7 +315,7 @@ En **Administrar avatares**, dentro de **Personalizados**, puedes eliminar GIF a
 | Cuadrado | Interrumpe el trabajo de Pi, no la llamada. |
 | Teléfono rojo o Atrás | Cierra el micrófono y la lectura. Pi sigue trabajando. |
 
-**Silencio no apaga el micrófono.** El detector del móvil sigue enviando fragmentos de voz por el canal cifrado al transcriptor local de tu servidor. Android comprueba la orden de reactivación y descarta el resto sin enviarlo a Qwen, al chat, al borrador ni al proveedor del modelo. No distingue quién habla. Para una conversación privada, cuelga. La llamada funciona en primer plano: mantiene encendida la pantalla y termina al dejar la app, bloquear el móvil, cambiar de sesión o perder la conexión. No se reinicia automáticamente.
+**Silencio no apaga el micrófono.** El detector del móvil sigue enviando fragmentos de voz por el canal cifrado al transcriptor local de tu servidor. Android comprueba la orden de reactivación y descarta el resto sin enviarlo a Qwen, al chat, al borrador ni al proveedor del modelo. No distingue quién habla. Para una conversación privada, cuelga. La llamada continúa al dejar la app o bloquear el móvil mediante un servicio de primer plano. La notificación permite volver al chat, silenciar o colgar; concede el permiso de notificaciones para verla en la barra y el panel. Si lo deniegas, Android muestra el servicio en el gestor de aplicaciones activas. La llamada termina al colgar, cambiar de sesión o perder la conexión; Android también puede detenerla si destruye la actividad o el proceso. No se reinicia automáticamente.
 
 **Hablar mientras Pi lee** baja el volumen de la lectura al detectar voz sostenida y corta la narración local sin esperar al servidor. No aborta la ejecución: usa el cuadrado para detener el trabajo. El altavoz usa la ruta de comunicación y la cancelación de eco del dispositivo cuando está disponible. [Pruebas acústicas y de rendimiento](docs/voz/llamada.md#primera-prueba-sin-modificar-archivos).
 
@@ -328,6 +328,8 @@ El puente arranca **Qwen3-1.7B Q4_K_M** en CPU al iniciar la llamada. El modelo 
 La lectura utiliza una voz **de español sin conexión** del motor de síntesis de Android. Si no está instalada, la llamada permite seguir dictando y muestra un aviso. Descarga los datos de voz en los ajustes de síntesis de voz del móvil. La app lee frases nuevas y anuncia operaciones como los cambios en archivos, sin recitar el historial, el razonamiento o la salida de terminal. Para evitar que el micrófono recoja las respuestas, usa auriculares. El filtrado de eco depende del dispositivo.
 
 ## Dictado local
+
+El dictado iniciado en el chat sigue grabando si bloqueas el teléfono o sales de la app. La notificación permite terminar la grabación; la transcripción se incorpora al borrador, sin enviarse automáticamente. El límite sigue siendo de 120 segundos. Si Android detiene la aplicación o se pierde la conexión, la grabación puede interrumpirse.
 
 **Opciones de Pi → Dictado local** permite cambiar entre dos motores. El modo rápido usa **Nemotron 3.5 ASR Streaming 0.6B INT8** con detección automática de idioma. La llamada y el dictado rápido envían audio mientras hablas y muestran resultados provisionales. Solo el texto final del dictado se añade al borrador; descartar no lo modifica. El modelo ocupa aproximadamente 1 GiB en las pruebas del N100. Para el modo de mayor precisión en español se descarga de RAM el motor rápido antes de cargar Whisper large-v3-turbo INT8 bajo demanda. La siguiente petición rápida vuelve a cargar Nemotron. Puede tardar más que la duración del audio. No se usa un servicio remoto de transcripción ni se guardan las grabaciones. Las descargas de pesos solo ocurren durante la instalación.
 

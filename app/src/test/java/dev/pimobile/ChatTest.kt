@@ -52,6 +52,23 @@ class ChatTest {
         }
     }
 
+    @Test fun animatedMenuNavigationPreservesSearchAndDraft() {
+        val vm=Chat(ApplicationProvider.getApplicationContext())
+        vm.paired=true
+        vm.ready=true
+        vm.state=JSONObject("""{"project":"lab","id":"session"}""")
+        vm.draft="Borrador sin enviar"
+        render(vm)
+        ui.onNodeWithContentDescription("Conversaciones").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("búsqueda")
+        ui.runOnIdle { vm.show("settings") }
+        ui.onNodeWithText("Opciones de Pi").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.onNodeWithText("búsqueda").assertExists()
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.onNodeWithText("Borrador sin enviar").assertExists()
+    }
+
     @Test fun imageDraftSendsVisualContentAndSurvivesRejection() {
         val context = ApplicationProvider.getApplicationContext<android.app.Application>()
         val vm = Chat(context, ServerProfile("images","Estudio","100.72.10.11:8787",""))

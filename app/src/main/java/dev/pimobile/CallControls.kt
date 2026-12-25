@@ -24,7 +24,7 @@ fun CallConfirmation(vm: Chat, dismiss: () -> Unit, accept: () -> Unit) {
         title={ Text("Llamar a Pi") },
         text={ Text("Qwen local decide qué frases van dirigidas a Pi. Las peticiones se envían a ${vm.model} en este chat sin revisión previa.\n\n" +
             "Di «Pi, silencio» para pausar los envíos y «Pi, escucha» para volver. Incluso en silencio, el micrófono sigue activo y ${vm.server.name} transcribe localmente para detectar la orden.\n\n" +
-            "Usa auriculares para evitar eco. Al salir de la app se corta la llamada, no el trabajo de Pi.") },
+            "Usa auriculares para evitar eco. La llamada continúa al salir de la app o bloquear el móvil. Cuélgala para detener el micrófono.") },
         confirmButton={ Button(onClick=accept) { Text("Iniciar llamada") } },
         dismissButton={ TextButton(onClick=dismiss) { Text("Cancelar") } })
 }

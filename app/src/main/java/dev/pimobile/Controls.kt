@@ -1,5 +1,9 @@
 package dev.pimobile
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -12,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -33,6 +38,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
+
+// Keep only the current page composed: outgoing pages must not retain active back handlers or actions.
+@Composable
+internal fun MenuEntrance(content:@Composable ()->Unit) {
+    val progress=remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(200, easing=FastOutSlowInEasing)) }
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        alpha=progress.value
+        translationX=12.dp.toPx() * (1f-progress.value)
+    }) { content() }
+}
 
 @Composable
 fun Page(title:String,back:()->Unit,close:(()->Unit)?=null,enabled:Boolean=true,body:@Composable ColumnScope.()->Unit) {
@@ -59,8 +75,10 @@ fun Group(content:@Composable ColumnScope.()->Unit) {
 
 @Composable
 fun Option(icon:ImageVector,label:String,hint:String="",selected:Boolean=false,tone:Color=Ink,click:()->Unit) {
+    val background by animateColorAsState(if(selected) DarkMint else Color.Transparent,
+        tween(160), label="Selección de opción")
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-        .background(if(selected) DarkMint else Color.Transparent)
+        .background(background)
         .clickable(onClick=click).heightIn(min=56.dp).padding(horizontal=16.dp,vertical=12.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Icon(icon,null,tint=if(selected) Mint else tone,modifier=Modifier.size(22.dp))

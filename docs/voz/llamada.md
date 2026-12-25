@@ -58,7 +58,7 @@ El puente consulta `~/.config/pi-mobile/call/enabled` al arrancar. La presencia 
 | Importa un GIF desde **Opciones de Pi → Dictado local → Avatar de llamada** antes de llamar. | Se reproduce en la vista previa y en la llamada al aplicarlo. La copia se queda en Android. |
 | Cuelga o sal de la app. | Se liberan el micrófono y la lectura. El trabajo en curso de Pi no se cancela. Para pararlo, usa el cuadrado. |
 
-**Para dejar de captar audio, cuelga.** En silencio el motor local del servidor sigue transcribiendo para reconocer la reactivación. La voz de otra persona también podría activar la llamada. El filtro no identifica al hablante y no garantiza que descarte toda conversación de fondo. Los comandos de autorización de extensiones requieren la pantalla.
+**Para dejar de captar audio, cuelga.** La llamada continúa en segundo plano y con la pantalla bloqueada; la notificación persistente permite colgar o silenciar. Concede el permiso de notificaciones para ver los controles en el panel. Android puede detener la llamada si destruye la actividad o el proceso, y no se reinicia automáticamente. En silencio el motor local del servidor sigue transcribiendo para reconocer la reactivación. La voz de otra persona también podría activar la llamada. El filtro no identifica al hablante y no garantiza que descarte toda conversación de fondo. Los comandos de autorización de extensiones requieren la pantalla.
 
 ## Qué procesa cada componente
 

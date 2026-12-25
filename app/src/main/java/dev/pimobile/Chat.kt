@@ -782,7 +782,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         }
     }
 
-    fun startCall() = startCall(AndroidCallAudio(getApplication()))
+    fun startCall() {
+        if (!VoiceService.begin(this) { startCall(AndroidCallAudio(getApplication())) })
+            notice = "No se pudo iniciar el servicio de voz"
+    }
     internal fun startCall(audio: CallAudio) {
         if (!ready || !voiceAvailable || !callAgentAvailable || !showCallButton || !canChangeServer ||
             current.isBlank() || sheet.isNotEmpty() || dialog.isNotEmpty() ||
@@ -811,8 +814,13 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         speech = null
         call = null
         agent.close()
+        VoiceService.finish(this)
     }
     fun record() {
+        if (!VoiceService.begin(this) { recordWithService() })
+            notice = "No se pudo iniciar el servicio de voz"
+    }
+    private fun recordWithService() {
         if (!ready || call != null || recorder != null || transcribing || uploadingFiles || deletingSession) return
         if (audioOwner != null) { notice = "Espera al final del último audio"; return }
         val high = precise
@@ -841,6 +849,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             if (mic !== recorder) return@launch
             recorder = null
             recording = false
+            VoiceService.finish(this@Chat)
             val data = result.getOrNull()
             if (data == null || mic.byteCount < 8000) {
                 pipe?.close()
@@ -862,6 +871,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             recorder = null
             recording = false
             if (call == null) {
+                VoiceService.finish(this)
                 if (speech != null) transcribing = false
                 speech?.close()
                 speech = null

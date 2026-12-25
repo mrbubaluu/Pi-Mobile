@@ -206,6 +206,7 @@ class VoiceCall internal constructor(private val chat: Chat, private val audio: 
     fun setMuted(value: Boolean) {
         if (value == muted) return
         paused = value
+        VoiceService.refresh(chat)
         detector.reset()
         hearing = false
         chat.speech?.let { it.close(); processing = false }
