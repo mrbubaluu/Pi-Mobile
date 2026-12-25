@@ -11,7 +11,7 @@ Controla Pi en tus servidores desde un chat de Android. Puedes dictar en españo
   <img src="docs/capturas/usage.png" width="23%" alt="Saldo de ejemplo del proveedor">
 </p>
 
-[Primer uso](#primer-uso) · [Crear un proyecto](#crear-un-proyecto) · [Segundo servidor](#instalar-en-otro-servidor) · [Dispositivos](#servidores-y-dispositivos) · [Git](#git) · [Explorador](#explorador-de-archivos) · [Créditos](#uso-y-créditos) · [Terminal](#modo-nativo) · [Llamada](#modo-llamada) · [Dictado](#dictado-local) · [Compilar](#compilar-la-apk) · [Diagnóstico](#diagnóstico)
+[Primer uso](#primer-uso) · [Crear un proyecto](#crear-un-proyecto) · [Segundo servidor](#instalar-en-otro-servidor) · [Dispositivos](#servidores-y-dispositivos) · [Git](#git) · [Explorador](#explorador-de-archivos) · [Créditos](#uso-y-créditos) · [Terminal](#modo-nativo) · [Llamada](#modo-llamada) · [Dictado](#dictado-local) · [Compilar](#compilar-la-apk) · [Diagnóstico](#diagnóstico) · [Pendientes](TODO.md)
 
 ## Primer uso
 
