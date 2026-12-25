@@ -79,6 +79,7 @@ class ChatTest {
         ui.onNodeWithText("Adjuntar imágenes").assertDoesNotExist()
         ui.onNodeWithContentDescription("Acciones").performClick()
         ui.onNodeWithText("Adjuntar imágenes").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Hacer foto").assertIsDisplayed().assertIsEnabled()
         ui.onNodeWithText("Acciones y comandos").performClick()
         ui.onNodeWithContentDescription("Volver").performClick()
         ui.runOnIdle { check(vm.draft=="Describe la captura"); vm.draft="" }
@@ -105,6 +106,38 @@ class ChatTest {
             receive(JSONObject().put("type","prompt").put("request",wire.last().str("request")))
             check(vm.attachments.isEmpty())
         }
+    }
+
+    @Test fun historyDeletionRequiresConfirmationAndWaitsForServer() {
+        val vm = Chat(ApplicationProvider.getApplicationContext(), ServerProfile("delete","Estudio","100.72.10.11:8787",""))
+        val wire = collectWire(vm)
+        fun receive(data:JSONObject) {
+            Chat::class.java.getDeclaredMethod("receive",JSONObject::class.java).apply { isAccessible=true; invoke(vm,data) }
+        }
+        receive(JSONObject("""{"type":"welcome","projects":[],"deleteSessions":true,"chatFiles":true}"""))
+        vm.state=JSONObject("""{"project":"lab","id":"current"}""")
+        vm.sheet=""
+        render(vm)
+        ui.onNodeWithContentDescription("Acciones").performClick()
+        ui.onNodeWithText("Adjuntar archivos").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Acciones y comandos").performClick()
+        ui.runOnIdle {
+            vm.show("chats")
+            receive(JSONObject("""{"type":"list","sessions":[{"project":"lab","id":"saved","title":"Para borrar"}]}"""))
+        }
+        val delete = ui.onNodeWithContentDescription("Eliminar conversación: Para borrar")
+        delete.performClick()
+        ui.onNodeWithText("Cancelar").performClick()
+        ui.runOnIdle { check(wire.last().str("type") == "list") }
+        delete.performClick()
+        ui.onNodeWithText("Eliminar").performClick()
+        ui.onNodeWithText("Para borrar").assertIsDisplayed()
+        ui.runOnIdle {
+            val sent = wire.last()
+            check(sent.str("type") == "delete_session" && sent.str("id") == "saved" && sent.str("project") == "lab")
+            receive(JSONObject().put("type","session_deleted").put("id","saved").put("request",sent.str("request")))
+        }
+        ui.onNodeWithText("Para borrar").assertDoesNotExist()
     }
 
     @Test fun imageLinksUseHttpsAndIgnoreCode() {
@@ -141,6 +174,39 @@ class ChatTest {
             check(get("expired").expired)
             check(get("html").bitmap == null)
         }
+    }
+
+    @Test fun fileUploadStreamsBytesAndReturnsReference() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val uri = android.net.Uri.parse("content://example/document")
+        val payload = byteArrayOf(42,0,-1)
+        org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { payload.inputStream() }
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            check(request.method == "POST" && request.url.encodedPath == "/v1/uploads/session")
+            check(request.url.queryParameter("name") == "archivo" && request.header("Authorization") == "Bearer token")
+            val bytes = okio.Buffer()
+            check(request.body!!.isOneShot())
+            request.body!!.writeTo(bytes)
+            check(bytes.readByteArray().contentEquals(payload))
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(201).message("Test")
+                .body("""{"id":"reference","name":"archivo"}""".toResponseBody()).build()
+        }.build()
+        kotlinx.coroutines.runBlocking {
+            check(uploadChatFile(client,"example.test","token","session",context.contentResolver,uri) == DraftFile("reference","archivo"))
+        }
+    }
+
+    @Test fun cameraWritesToPrivateContentUri() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val photo = ChatCamera.create(context)
+        try {
+            val uri = ChatCamera.uri(context,photo)
+            check(uri.scheme == "content" && ChatCamera.find(context,photo.name) == photo)
+            context.contentResolver.openOutputStream(uri)!!.use { it.write(42) }
+            check(photo.readBytes().contentEquals(byteArrayOf(42)))
+            check(ChatCamera.find(context,"../other.jpg") == null)
+        } finally { photo.delete() }
     }
 
     @Test fun callWhilePiWorks() {

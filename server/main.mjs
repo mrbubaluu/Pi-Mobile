@@ -5,7 +5,8 @@ import { randomUUID, createHash, X509Certificate } from 'node:crypto';
 import { homedir, networkInterfaces } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Access } from './auth.mjs';
-import { catalog, uuid } from './catalog.mjs';
+import { catalog, removeSavedSession, uuid } from './catalog.mjs';
+import { Uploads, maxFileBytes } from './uploads.mjs';
 import { Session } from './session.mjs';
 import { transcribe, warmVoice, stopVoice, voiceStream } from './voice.mjs';
 import { CallAgent } from './call-agent.mjs';
@@ -46,16 +47,25 @@ if (config.host !== '127.0.0.1' && !networkInterfaces().tailscale0?.some(a=>a.ad
   throw Error('Se requiere una dirección local de tailscale0');
 }
 const sessions = new Map();
+const opening = new Map();
+const deleting = new Set();
+let historyRevision = 0;
 const previews = new ImagePreviews();
+const uploads = new Uploads(home);
 const completions = new CompletionLog(join(home, 'completions.json'));
-const server = createServer({cert:file('cert.pem'), key:file('private.key'), minVersion:'TLSv1.2'}, (req,res)=>{
+const server = createServer({cert:file('cert.pem'), key:file('private.key'), minVersion:'TLSv1.2'}, async (req,res)=>{
   const match = /^\/v1\/completions\?after=([a-f0-9-]{36}:[0-9]{1,16})$/.exec(req.url);
   const image = imagePath.exec(req.url);
+  const upload = /^\/v1\/uploads\/([a-f0-9-]{36})\?name=([^&]*)$/.exec(req.url);
   res.setHeader('Cache-Control','no-store');
-  if (req.method !== 'GET' || (!match && !image)) { res.writeHead(404).end(); return; }
+  if (!(req.method === 'GET' && (match || image)) && !(req.method === 'POST' && upload)) {
+    res.writeHead(404).end(); return;
+  }
   const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+  // Do not keep HTTP connections alive when rejecting an unread upload body.
+  const reject = status => res.writeHead(status, upload ? {'Connection':'close'} : {}).end();
   try {
-    if (!token || !access.authenticate({token})) { res.writeHead(401).end(); return; }
+    if (!token || !access.authenticate({token})) { reject(401); return; }
     if (image) {
       const preview = previews.get(image[1]);
       if (!preview) { res.writeHead(404).end(); return; }
@@ -63,10 +73,32 @@ const server = createServer({cert:file('cert.pem'), key:file('private.key'), min
         'X-Content-Type-Options':'nosniff'}).end(preview.bytes);
       return;
     }
+    if (upload) {
+      const [,id,encodedName] = upload;
+      if (!uuid.test(id) || encodedName.length > 3072) { reject(400); return; }
+      let name;
+      try { name = decodeURIComponent(encodedName); } catch { reject(400); return; }
+      if (Number(req.headers['content-length']) > maxFileBytes) { reject(413); return; }
+      const device = createHash('sha256').update(token).digest('hex');
+      const target = sessions.get(id);
+      const allowed = ws => ws.device === device && ws.authenticated && ws.readyState === WebSocket.OPEN &&
+        ws.session === target && !ws.opening && target.id === id && !target.terminal && !target.changing && !deleting.has(id);
+      const ws = target && [...target.clients].find(allowed);
+      if (!ws || ws.uploading) { reject(409); return; }
+      ws.uploading = true;
+      req.setTimeout(15000,()=>req.destroy());
+      try {
+        const result = await uploads.save(req,id,device,name,()=>allowed(ws) && access.authenticate({token}));
+        res.writeHead(201,{'Content-Type':'application/json'}).end(JSON.stringify(result));
+      } catch (e) {
+        if (!res.destroyed) reject(e.status || 500);
+      } finally { ws.uploading = false; }
+      return;
+    }
     const result = JSON.stringify(completions.since(match[1]));
     res.writeHead(200, {'Content-Type':'application/json'}).end(result);
   } catch {
-    res.writeHead(500).end();
+    reject(500);
   }
 });
 const wss = new WebSocketServer({noServer:true, maxPayload:3840000, perMessageDeflate:false});
@@ -76,7 +108,9 @@ server.on('upgrade', (req,socket,head) => {
   wss.handleUpgrade(req,socket,head, ws => wss.emit('connection',ws));
 });
 async function listing() {
+  const revision = historyRevision;
   const all = new Map((await catalog(config)).map(item=>[item.id,item]));
+  if (revision !== historyRevision) return listing();
   for (const [id,session] of sessions) {
     if (session.first || session.active || session.state.name || !all.has(id)) all.set(id,session.summary());
   }
@@ -86,18 +120,23 @@ async function open(ws, {project,id}) {
   if (ws.opening) throw Error('Ya se está abriendo un chat');
   if (ws.session?.terminal?.owner===ws.device || ws.session?.changing) throw Error('Espera al cambio de sesión o cierra la terminal');
   if (!Object.hasOwn(config.projects,project)) throw Error('Proyecto no disponible');
+  if (deleting.has(id) || deleting.has(ws.session?.id)) throw Error('Se está eliminando la conversación');
+  const existing = !!id;
+  id ||= randomUUID();
+  const requested = id;
   ws.opening = true;
+  opening.set(requested,(opening.get(requested) || 0)+1);
   try {
-    if (id && (!uuid.test(id) || !(await listing()).some(x=>x.id===id && x.project===project))) {
+    if (existing && (typeof id !== 'string' || !uuid.test(id) || !(await listing()).some(x=>x.id===id && x.project===project))) {
       ws.deliver({type:'missing',project});
       return;
     }
-    id ||= randomUUID();
     let session = sessions.get(id);
     if (!session) {
       if (sessions.size >= 6) {
-        const idle = [...sessions.values()].filter(x=>!x.active && (!x.clients.size ||
-          (x === ws.session && x.clients.size === 1))).sort((a,b)=>a.changed-b.changed)[0];
+        const idle = [...sessions.values()].filter(x=>!x.active && !opening.has(x.id) && !deleting.has(x.id) &&
+          !x.rpc?.pending.size && (!x.clients.size || (x === ws.session && x.clients.size === 1)))
+          .sort((a,b)=>a.changed-b.changed)[0];
         if (!idle) throw Error('Hay seis sesiones ocupadas');
         idle.clients.delete(ws);
         sessions.delete(idle.id);
@@ -120,7 +159,44 @@ async function open(ws, {project,id}) {
     ws.session = session;
     session.clients.add(ws);
     ws.deliver(session.snapshot());
-  } finally { ws.opening = false; }
+  } finally {
+    ws.opening = false;
+    const remaining = opening.get(requested)-1;
+    if (remaining) opening.set(requested,remaining);
+    else opening.delete(requested);
+  }
+}
+
+async function deleteSession(ws,{project,id,request}) {
+  if (typeof id !== 'string' || !uuid.test(id) || typeof project !== 'string' || !Object.hasOwn(config.projects,project) ||
+      typeof request !== 'string' || !uuid.test(request)) throw Error('Conversación no válida');
+  if (ws.opening || opening.has(id) || deleting.has(id)) throw Error('Espera al cambio de conversación');
+  const session = sessions.get(id);
+  if (session && session.project !== project) throw Error('Conversación no válida');
+  if (session && (session.active || !session.rpc || session.rpc.pending.size ||
+      [...session.clients].some(client=>client !== ws))) throw Error('La conversación está en uso. Ciérrala en los otros móviles y espera al final del turno.');
+  deleting.add(id);
+  let paused = false;
+  try {
+    if (session) { await session.pauseRpc(); paused = true; }
+    const matches = (await catalog(config,{internal:true})).filter(item=>item.id===id && item.project===project);
+    if (matches.length > 1 || (!session && !matches.length)) throw Error('No se encontró una conversación única en el historial');
+    if (!ws.authenticated || ws.readyState !== WebSocket.OPEN) throw Error('Se perdió la conexión');
+    if (matches.length) removeSavedSession(config,matches[0]);
+    sessions.delete(id);
+    historyRevision++;
+    if (ws.session === session && session) {
+      session.clients.delete(ws);
+      ws.speech?.abort();
+      ws.session = null;
+    }
+  } catch (e) {
+    if (paused) await session.restore();
+    if (e.code) throw Error('No se pudo eliminar la conversación del servidor');
+    throw e;
+  } finally { deleting.delete(id); }
+  for (const client of wss.clients) if (client.authenticated)
+    client.deliver({type:'session_deleted',id,project,...(client===ws ? {request} : {})});
 }
 
 wss.on('connection', ws => {
@@ -150,7 +226,8 @@ wss.on('connection', ws => {
         ws.device=createHash('sha256').update(auth.token||msg.token).digest('hex');
         clearTimeout(timer);
         ws.deliver({type:'welcome', ...auth, ...projectList(),completionCursor:completions.cursor,
-          terminalFrames:true,chatImages:true,voice:!!config.python,voiceStream:!!config.python,callAgent:!!callAgent?.available});
+          terminalFrames:true,chatImages:true,chatFiles:true,deleteSessions:true,
+          voice:!!config.python,voiceStream:!!config.python,callAgent:!!callAgent?.available});
         return;
       }
       if (binary) {
@@ -181,7 +258,9 @@ wss.on('connection', ws => {
       if (adminActions.has(msg.type)) return await admin(config,ws,msg);
       if (msg.type === 'list') return ws.deliver({type:'list',sessions:await listing()});
       if (msg.type === 'open') return await open(ws,msg);
+      if (msg.type === 'delete_session') return await deleteSession(ws,msg);
       if (!ws.session || msg.session !== ws.session.id) throw Error('La conversación ha cambiado');
+      if (deleting.has(ws.session.id)) throw Error('Se está eliminando la conversación');
       if (msg.type==='voice_stream') return voiceStream(config.python,ws,msg);
       if (msg.type==='call_prepare' || msg.type==='call_filter') {
         if (!callAgent?.available) throw Error('Instala el intermediario local de llamada');
@@ -198,7 +277,7 @@ wss.on('connection', ws => {
           ws.deliver({type:msg.type,session:target.id,request:msg.request,...result});
         return;
       }
-      await ws.session.run(msg,ws);
+      await ws.session.run(msg,ws,uploads);
     } catch (e) {
       ws.deliver({type:'error', action:binary?'audio':msg?.type, request:msg?.request, error:e.message});
     }
@@ -207,12 +286,14 @@ wss.on('connection', ws => {
 setInterval(()=>{
   completions.prune();
   previews.prune();
+  uploads.prune();
   for (const ws of wss.clients) {
     if (!ws.alive) ws.terminate();
     else { ws.alive = false; ws.ping(); }
   }
   for (const session of sessions.values()) {
-    if (!session.clients.size && !session.active && Date.now()-session.changed>1800000) session.rpc.close();
+    if (!session.clients.size && !session.active && !opening.has(session.id) && !deleting.has(session.id) &&
+        Date.now()-session.changed>1800000) session.rpc?.close();
   }
 }, 30000).unref();
 process.on('SIGUSR1', ()=>{

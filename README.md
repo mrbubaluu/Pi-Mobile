@@ -28,11 +28,17 @@ Los mensajes se desplazan por detrás de la cabecera y del cuadro de escritura f
 
 ### Imágenes en el chat
 
-- Con el cuadro de escritura vacío, toca el botón circular de imagen a la derecha del campo. Si ya hay texto, encontrarás la misma opción en el botón **+** de la izquierda. Puedes elegir hasta tres fotos o capturas. Puedes quitarlas antes de enviar o mandarlas sin texto. La app reduce cada imagen a un máximo de 1600 píxeles por lado y la convierte a JPEG (hasta 800 KiB). El modelo activo debe admitir imágenes: Pi las envía como contenido visual a la API del proveedor, no como enlaces. Las imágenes enviadas pueden quedar en el historial de Pi. Si retiras mensajes de la cola para recuperarlos en el borrador, Pi solo devuelve el texto.
+- Con el cuadro de escritura vacío, toca el botón circular de imagen a la derecha del campo. Si ya hay texto, encontrarás las mismas opciones en el botón **+** de la izquierda. Usa **Hacer foto** para abrir la cámara o **Adjuntar imágenes** para abrir la galería. Puedes añadir hasta tres imágenes. Puedes quitarlas antes de enviar o mandarlas sin texto. La app reduce cada imagen a un máximo de 1600 píxeles por lado y la convierte a JPEG (hasta 800 KiB). El modelo activo debe admitir imágenes: Pi las envía como contenido visual a la API del proveedor, no como enlaces. Las imágenes enviadas pueden quedar en el historial de Pi. Si retiras mensajes de la cola para recuperarlos en el borrador, Pi solo devuelve el texto.
 - Para una imagen con URL, pídele a Pi que la devuelva como `![Descripción](https://ejemplo.com/imagen.png)`. El chat también reconoce enlaces HTTPS directos a JPG, PNG, WebP o GIF. Toca **Ver imagen de…** para cargar la vista previa: el móvil se conecta a ese sitio solo al tocar y no le envía el token de Pi Mobile. La caducidad de estos enlaces depende del sitio de origen.
 - Para ver una imagen que Pi haya creado en el servidor, pídele que abra el archivo con la herramienta `read`. La imagen aparece en el chat sin publicarla en Internet. Las vistas previas de adjuntos y herramientas se sirven por el mismo puente TLS de Tailscale y requieren un móvil vinculado. Los enlaces privados caducan a los **5 minutos** (o antes si se llena la caché o se reinicia el puente); esto no borra el archivo ni el historial de Pi.
 
-Para habilitar los adjuntos, actualiza tanto la APK como el puente.
+### Archivos e historial
+
+- En **+ → Adjuntar archivos**, elige hasta tres archivos por mensaje, de hasta **20 MiB** cada uno. Se suben al servidor en cuanto los seleccionas. Puedes quitarlos del borrador antes de enviar. Al enviar (con o sin texto), Pi recibe las rutas absolutas; puede usar sus herramientas para abrir los archivos. No se envían como contenido visual ni hace falta un modelo que admita imágenes.
+- El puente guarda estos archivos de forma privada en `uploads/` dentro de `PI_MOBILE_HOME` (por defecto, `~/.config/pi-mobile/`), con un límite global de **512 MiB**. Los limpia a los **7 días**, incluso si no llegaste a enviar el mensaje. Las rutas permanecen en el historial, pero pasado ese plazo pueden dejar de funcionar. Pídele a Pi que copie al proyecto los archivos que quieras conservar.
+- En **Conversaciones → Recientes**, toca la papelera junto a un chat y confirma **Eliminar**. Esto borra el historial de Pi para ese chat del servidor, no los archivos del proyecto ni sus adjuntos. Si es el chat que tienes abierto, se abre uno nuevo en el mismo proyecto. No puedes eliminar un chat mientras haya un turno en curso o esté abierto en otro móvil. Cierra también cualquier Pi de escritorio que esté usando esa conversación antes de borrarla.
+
+Para habilitar el envío de archivos y el borrado del historial, actualiza tanto la APK como el puente.
 
 ### Arquitectura
 

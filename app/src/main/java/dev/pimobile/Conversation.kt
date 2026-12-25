@@ -253,23 +253,60 @@ private fun Welcome(vm:Chat) {
 @Composable
 fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
     val focus = LocalFocusManager.current
-    val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.preparingImages &&
-        !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
-    val hasMessage = vm.draft.isNotBlank() || vm.attachments.isNotEmpty()
-    var pickerSession by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val canSend = vm.ready && vm.canChangeServer && !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
+    val hasMessage = vm.draft.isNotBlank() || vm.attachments.isNotEmpty() || vm.files.isNotEmpty()
+    var pickerSession by rememberSaveable(vm.server.id) { mutableStateOf("") }
+    var fileSession by rememberSaveable(vm.server.id) { mutableStateOf("") }
+    var cameraSession by rememberSaveable(vm.server.id) { mutableStateOf("") }
+    var cameraFile by rememberSaveable(vm.server.id) { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MaxChatImages)) { uris ->
         vm.attachImages(pickerSession,uris)
         pickerSession = ""
     }
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.attachFiles(fileSession,uris)
+        fileSession = ""
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        ChatCamera.find(context,cameraFile)?.let { file ->
+            if (taken) vm.attachImages(cameraSession,listOf(ChatCamera.uri(context,file)),temporary=file)
+            else file.delete()
+        }
+        cameraFile = ""
+        cameraSession = ""
+    }
     val imageLabel = if (vm.modelAcceptsImages) "Adjuntar imágenes" else "El modelo activo no admite imágenes"
     val canAttach = canSend && vm.modelAcceptsImages && vm.attachments.size < MaxChatImages
-    val pickImages = {
+    val pickImages:()->Unit = {
         focus.clearFocus()
         pickerSession = vm.current
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
-    val imageInMenu = vm.draft.isNotEmpty() && vm.chatImagesAvailable && !vm.transcribing
-    var actionsOpen by remember(vm.current, imageInMenu, vm.recording, vm.ready) { mutableStateOf(false) }
+    val takePhoto:()->Unit = {
+        focus.clearFocus()
+        runCatching {
+            val file = ChatCamera.create(context)
+            cameraSession = vm.current
+            cameraFile = file.name
+            camera.launch(ChatCamera.uri(context,file))
+        }.onFailure {
+            ChatCamera.find(context,cameraFile)?.delete()
+            cameraFile = ""
+            cameraSession = ""
+            vm.notice = "No se pudo abrir la cámara"
+        }
+    }
+    val imageInMenu = vm.draft.isNotEmpty() && vm.chatImagesAvailable && !vm.transcribing && !vm.recording
+    val fileInMenu = vm.chatFilesAvailable && !vm.transcribing && !vm.recording
+    var actionsOpen by remember(vm.current, imageInMenu, fileInMenu, vm.ready) { mutableStateOf(false) }
+    var imageMenuOpen by remember(vm.current, vm.draft.isEmpty(), vm.ready) { mutableStateOf(false) }
+    val imageOptions: @Composable ColumnScope.(() -> Unit) -> Unit = { dismiss ->
+        DropdownMenuItem(text={Text(imageLabel)},leadingIcon={Icon(icons.Image,null)},
+            enabled=canAttach,onClick={dismiss();pickImages()})
+        DropdownMenuItem(text={Text("Hacer foto")},leadingIcon={Icon(icons.PhotoCamera,null)},
+            enabled=canAttach,onClick={dismiss();takePhoto()})
+    }
     val mint = Mint
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
         .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
@@ -310,6 +347,19 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                         } }
                     }
                 }
+                vm.files.forEach { file -> key(file.id) {
+                    Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Icon(icons.AttachFile,null,tint=Mint,modifier=Modifier.size(18.dp))
+                        Text(file.name,Modifier.weight(1f).padding(start=8.dp),color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Action(icons.Close,"Quitar archivo ${file.name}",enabled=!vm.sending && !vm.uploadingFiles) { vm.removeFile(file) }
+                    }
+                } }
+                if (vm.uploadingFiles) {
+                    Row(Modifier.padding(horizontal=14.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                        Text("Subiendo archivos…",Modifier.padding(start=10.dp),color=Muted)
+                    }
+                }
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     BasicTextField(
                         value=vm.draft, onValueChange={if(it.length<=50000) vm.draft=it},
@@ -324,7 +374,12 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                     if (vm.preparingImages) {
                         CircularProgressIndicator(Modifier.padding(horizontal=13.dp).size(19.dp),strokeWidth=2.dp)
                     } else if (vm.draft.isEmpty() && vm.chatImagesAvailable) {
-                        Action(icons.Image,imageLabel,enabled=canAttach,click=pickImages)
+                        Box {
+                            Action(icons.Image,imageLabel,enabled=canAttach) { imageMenuOpen=true }
+                            DropdownMenu(expanded=imageMenuOpen,onDismissRequest={imageMenuOpen=false}) {
+                                imageOptions { imageMenuOpen=false }
+                            }
+                        }
                     }
                 }
             }
@@ -332,12 +387,18 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                 Box {
                     Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
                         Action(icons.Add,"Acciones",enabled=vm.ready) {
-                            if (imageInMenu) actionsOpen=true else vm.show("commands")
+                            if (imageInMenu || fileInMenu) actionsOpen=true else vm.show("commands")
                         }
                     }
-                    if (imageInMenu) DropdownMenu(expanded=actionsOpen,onDismissRequest={actionsOpen=false}) {
-                        DropdownMenuItem(text={Text(imageLabel)},leadingIcon={Icon(icons.Image,null)},
-                            enabled=canAttach,onClick={actionsOpen=false;pickImages()})
+                    if (imageInMenu || fileInMenu) DropdownMenu(expanded=actionsOpen,onDismissRequest={actionsOpen=false}) {
+                        if (imageInMenu) imageOptions { actionsOpen=false }
+                        if (fileInMenu) DropdownMenuItem(text={Text("Adjuntar archivos")},leadingIcon={Icon(icons.AttachFile,null)},
+                            enabled=canSend && vm.files.size < MaxChatFiles,onClick={
+                                actionsOpen=false
+                                focus.clearFocus()
+                                fileSession=vm.current
+                                documents.launch(arrayOf("*/*"))
+                            })
                         DropdownMenuItem(text={Text("Acciones y comandos")},leadingIcon={Icon(icons.Terminal,null)},
                             onClick={actionsOpen=false;vm.show("commands")})
                     }

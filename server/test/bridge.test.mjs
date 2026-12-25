@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { get } from 'node:https';
+import { get, request } from 'node:https';
 import { setTimeout as wait } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { Access } from '../auth.mjs';
@@ -135,9 +135,11 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   ws=await connect();
   const code = new Access(dir).issue();
   ws.sendMsg('auth',{code});
-  const {token,completionCursor,chatImages,voiceStream}=await ws.next('welcome');
+  const {token,completionCursor,chatImages,chatFiles,deleteSessions,voiceStream}=await ws.next('welcome');
   assert.equal(voiceStream,true);
   assert.equal(chatImages,true);
+  assert.equal(chatFiles,true);
+  assert.equal(deleteSessions,true);
   const getCompletions=(cursor,token)=>new Promise((resolve,reject)=>{
     get(`https://127.0.0.1:${port}/v1/completions?after=${cursor}`,{
       ca:readFileSync(join(dir,'cert.pem')), headers:token ? {Authorization:`Bearer ${token}`} : {}
@@ -189,10 +191,32 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   assert.equal((await ws.next('error')).action,'workspace');
   ws.sendMsg('prompt',{session,mode:'steer',message:'Read the sample\u2028file',request:'invalid',images:[{...image,data:'invalid'}]});
   assert.equal((await ws.next('error')).request,'invalid');
-  ws.send(JSON.stringify({type:'prompt',session,mode:'steer',message:'Read the sample\u2028file',request:'1',images:[image]}).padEnd(300000));
+  const postFile=(token,session,headers={})=>new Promise((resolve,reject)=>{
+    const req = request(`https://127.0.0.1:${port}/v1/uploads/${session}?name=..%2FMi%20archivo.txt`,{
+      method:'POST',ca:readFileSync(join(dir,'cert.pem')),headers:{...(token && {Authorization:`Bearer ${token}`}),...headers}
+    },async res=>{
+      let body='';
+      for await (const chunk of res) body+=chunk;
+      resolve({status:res.statusCode,data:body ? JSON.parse(body) : null});
+    }).on('error',reject);
+    req.end('contenido adjunto');
+  });
+  assert.equal((await postFile(undefined,session)).status,401);
+  assert.equal((await postFile(token,site.id)).status,409);
+  assert.equal((await postFile(token,session,{'Content-Length':21*1024*1024})).status,413);
+  const upload = await postFile(token,session);
+  assert.equal(upload.status,201);
+  assert.equal(upload.data.name,'Mi archivo.txt');
+  second.sendMsg('prompt',{session:site.id,mode:'steer',message:'',files:[upload.data.id]});
+  assert.equal((await second.next('error')).action,'prompt');
+  ws.send(JSON.stringify({type:'prompt',session,mode:'steer',message:'Read the sample\u2028file',request:'1',
+    images:[image],files:[upload.data.id]}).padEnd(300000));
   await ws.next('prompt');
   const imagePatch = await ws.next('patch',e=>e.rows.some(r=>r.role==='user' && r.images?.length));
   const rowWithImage = imagePatch.rows.find(r=>r.role==='user' && r.images?.length);
+  const attachedPath = JSON.parse(rowWithImage.text.split('\n').at(-1).slice(2).replace(/\[Imagen\]$/,''));
+  assert.ok(attachedPath.startsWith(join(dir,'uploads')+'/'));
+  assert.equal(readFileSync(attachedPath,'utf8'),'contenido adjunto');
   const readSample = r=>r.role==='tool' && r.text==='móvil';
   if (!imagePatch.rows.some(readSample)) await ws.next('patch',e=>e.rows.some(readSample));
   const getImage = (token) => new Promise((resolve,reject)=>{
@@ -347,7 +371,21 @@ test('WSS + Pi: auth, live tools, steering, reconnect, preferences, providers an
   await ws.next('terminal_frame',f=>f.offset===8);
   ws.sendMsg('terminal_write',{session,data:' exit\r'});
   await ws.next('snapshot',s=>!s.state.native && s.state.id===session);
-
+  const observer = await resume();
+  await observer.next('snapshot');
+  const deletion = {project:'lab',id:session,request:crypto.randomUUID()};
+  ws.sendMsg('delete_session',deletion);
+  assert.match((await ws.next('error')).error,/está en uso/);
+  observer.sendMsg('open',{project:'lab'});
+  await observer.next('snapshot');
+  ws.sendMsg('delete_session',deletion);
+  assert.equal((await ws.next('session_deleted')).request,deletion.request);
+  assert.equal((await observer.next('session_deleted')).id,session);
+  ws.sendMsg('list');
+  assert.ok(!(await ws.next('list')).sessions.some(s=>s.id===session));
+  ws.sendMsg('open',{project:'lab',id:session});
+  await ws.next('missing');
+  assert.equal(readFileSync(attachedPath,'utf8'),'contenido adjunto');
 });
 
 test('OAuth keeps callback URLs, selections and codes out of chat and clears state', async ()=>{

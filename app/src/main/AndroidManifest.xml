@@ -11,6 +11,10 @@
     </queries>
     <application android:allowBackup="false" android:label="Pi Mobile"
         android:icon="@drawable/icon" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.chat-camera"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/chat_camera_paths"/>
+        </provider>
         <service android:name=".CompletionJob" android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">

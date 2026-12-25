@@ -237,7 +237,7 @@ export class Session {
     }
     this.broadcast(this.status());
   }
-  async run(req, ws) {
+  async run(req, ws, uploads) {
     const {type} = req;
     if (this.terminal) return this.terminal.input(ws,req);
     if (type==='terminal_open') return this.switchMode(ws,select(req.kind??'pi',['pi','shell']));
@@ -266,9 +266,13 @@ export class Session {
       case 'prompt': {
         if (this.sending) throw Error('Espera a que termine el envío anterior');
         const images = promptImages(req.images);
-        const message = images.length && req.message === '' ? '' : string(req.message);
+        const paths = uploads.paths(req.files,this.id,ws.device);
+        const attached = images.length || paths.length;
+        const text = attached && req.message === '' ? '' : string(req.message);
         if (images.length && !s.model?.input?.includes('image')) throw Error('El modelo activo no admite imágenes');
-        if (images.length && /^[!/]/.test(message.trimStart())) throw Error('Envía el comando y las imágenes por separado');
+        if (attached && /^[!/]/.test(text.trimStart())) throw Error('Envía el comando y los adjuntos por separado');
+        const message = paths.length ? [text,'Archivos adjuntos (rutas en el servidor):',
+          ...paths.map(path=>'- '+JSON.stringify(path))].filter(Boolean).join('\n') : text;
         const streamingBehavior = select(req.mode, ['steer','followUp']);
         this.sending = true;
         try {

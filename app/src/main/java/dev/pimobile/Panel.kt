@@ -74,6 +74,16 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
     val choose:(String)->Unit={ close();vm.dialog=it }
     androidx.activity.compose.BackHandler(onBack=back)
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var deleteTarget by remember(vm,page) { mutableStateOf<JSONObject?>(null) }
+    deleteTarget?.let { item ->
+        AlertDialog(onDismissRequest={deleteTarget=null},containerColor=Surface,
+            title={Text("¿Eliminar conversación?",color=Ink)},
+            text={Text("«${item.str("title")}» se eliminará del historial del servidor. No se puede deshacer.",color=Muted)},
+            dismissButton={TextButton(onClick={deleteTarget=null}) {Text("Cancelar")}},
+            confirmButton={TextButton(enabled=vm.canDelete(item),onClick={deleteTarget=null;vm.deleteSession(item)}) {
+                Text("Eliminar",color=Red)
+            }})
+    }
     val search=when(page) {
         "models" -> "Buscar modelos o proveedores"
         "chats" -> "Buscar conversaciones"
@@ -105,9 +115,15 @@ fun Panel(vm:Chat, editAvatar: () -> Unit) {
                     }) { item ->
                         val active = item.optBoolean("active")
                         val whenText = DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(item.optLong("modified")))
-                        Option(if(active) icons.Bolt else icons.ChatBubbleOutline,item.str("title"),
-                            item.str("project")+" · "+whenText,item.str("id")==vm.current,
-                            if(active) Mint else Ink) {vm.open(item.str("project"),item.str("id"))}
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                Option(if(active) icons.Bolt else icons.ChatBubbleOutline,item.str("title"),
+                                    item.str("project")+" · "+whenText,item.str("id")==vm.current,
+                                    if(active) Mint else Ink) {vm.open(item.str("project"),item.str("id"))}
+                            }
+                            if (vm.deleteSessionsAvailable) Action(icons.DeleteOutline,"Eliminar conversación: ${item.str("title")}",
+                                tint=Red,enabled=vm.canDelete(item)) {deleteTarget=item}
+                        }
                     }
                 }
                 "projects" -> {
