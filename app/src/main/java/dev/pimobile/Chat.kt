@@ -11,6 +11,7 @@ import okhttp3.*
 import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 import javax.net.ssl.SSLException
 
@@ -48,6 +49,15 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     }
     var pickServer by mutableStateOf(false)
     var voiceAvailable by mutableStateOf(true)
+    internal var voiceStream by mutableStateOf(false)
+    internal var voicePreview by mutableStateOf("")
+    internal var speech: SpeechPipe? = null
+        private set
+    internal fun sendVoicePacket(msg: JSONObject): Boolean {
+        val ws = socket ?: return false
+        if (!ready || msg.str("session") != current || (ws.queueSize() > 200000 && msg.str("op") != "cancel")) return false
+        return ws.send(msg.toString())
+    }
     var callAgentAvailable by mutableStateOf(false)
     var chatImagesAvailable by mutableStateOf(false)
         private set
@@ -57,6 +67,18 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     var preparingImages by mutableStateOf(false)
         private set
     private val savedAttachments = LruCache<String,List<DraftImage>>(6)
+    var chatFilesAvailable by mutableStateOf(false)
+        private set
+    internal var files by mutableStateOf(emptyList<DraftFile>())
+        private set
+    var uploadingFiles by mutableStateOf(false)
+        private set
+    private var fileUpload:Job? = null
+    private val savedFiles = mutableMapOf<String,List<DraftFile>>()
+    var deleteSessionsAvailable by mutableStateOf(false)
+        private set
+    private var deleteRequest by mutableStateOf("")
+    val deletingSession get() = deleteRequest.isNotEmpty()
     var showCallButton by mutableStateOf(vault.prefs.getBoolean("showCallButton",true))
         private set
     fun displayCallButton(visible: Boolean) {
@@ -71,7 +93,8 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     val picker=ProjectPicker(this)
     var projectPaths by mutableStateOf(JSONObject())
     var projectPathsReady by mutableStateOf(false)
-    val canChangeServer get() = call == null && !recording && !transcribing && !sending && !starting && !saving && !preparingImages
+    val canChangeServer get() = call == null && !recording && !transcribing && !sending && !starting && !saving &&
+        !preparingImages && !uploadingFiles && !deletingSession
     private var token = vault.read()
     private var socket: WebSocket? = null
     private var retry: Job? = null
@@ -139,8 +162,13 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
 
     fun connect(code:String = "") {
         endCall()
+        stopRecording(false)
+        transcribing = false
+        voiceStream = false
         audioOwner = null
         retry?.cancel()
+        fileUpload?.cancel()
+        deleteRequest = ""
         socket?.cancel()
         socket = null
         ready = false
@@ -174,10 +202,16 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         viewModelScope.launch {
             if (ws !== socket) return@launch
             endCall()
+            stopRecording(false)
             audioOwner = null
             socket = null
             ready = false
             sending = false
+            fileUpload?.cancel()
+            if (deletingSession) {
+                deleteRequest = ""
+                manageError = "Se perdió la conexión. Revisa el historial antes de volver a borrar."
+            }
             starting = false
             saving = false
             if(dialog=="oauth") { dialog=""; oauth=JSONObject(); notice="Se interrumpió el acceso al proveedor" }
@@ -207,11 +241,13 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         if (images.isNotEmpty()) savedAttachments.put(id,images)
     }
 
-    internal fun attachImages(session:String, uris:List<Uri>) {
-        if (session.isBlank() || session != current || !ready || !chatImagesAvailable || !modelAcceptsImages ||
-            preparingImages || sending || call != null || state.optBoolean("native") || uris.isEmpty()) return
+    internal fun attachImages(session:String, uris:List<Uri>, temporary:File?=null) {
         val room = MaxChatImages - attachments.size
-        if (room <= 0) return
+        if (session.isBlank() || session != current || !ready || !chatImagesAvailable || !modelAcceptsImages ||
+            !canChangeServer || state.optBoolean("native") || state.optBoolean("terminalLocked") || uris.isEmpty() || room <= 0) {
+            temporary?.delete()
+            return
+        }
         val ws = socket
         val resolver = getApplication<Application>().contentResolver
         preparingImages = true
@@ -225,7 +261,38 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                 if (images.size < minOf(room, uris.size)) notice = "No se pudieron adjuntar todas las imágenes (máximo 24 MiB por archivo de origen)"
                 else if (uris.size > room) notice = "Puedes adjuntar hasta tres imágenes por mensaje"
             } finally { preparingImages = false }
+        }.invokeOnCompletion { temporary?.delete() }
+    }
+    internal fun attachFiles(session:String,uris:List<Uri>) {
+        val ws = socket ?: return
+        val key = token ?: return
+        val room = MaxChatFiles - files.size
+        if (session.isBlank() || session != current || !ready || !chatFilesAvailable || !canChangeServer || room <= 0 ||
+            state.optBoolean("native") || state.optBoolean("terminalLocked") || uris.isEmpty()) return
+        val resolver = getApplication<Application>().contentResolver
+        uploadingFiles = true
+        fileUpload = viewModelScope.launch {
+            try {
+                var error = ""
+                for (uri in uris.take(room)) {
+                    try {
+                        val file = uploadChatFile(client,server.host,key,session,resolver,uri)
+                        if (ws !== socket || !ready || session != current) return@launch
+                        files = files + file
+                    } catch (e:CancellationException) { throw e }
+                    catch (e:Exception) {
+                        error = if (e is UploadError) e.message.orEmpty() else "No se pudo subir el archivo"
+                    }
+                }
+                if (ws === socket && session == current) {
+                    if (error.isNotEmpty()) notice = error
+                    else if (uris.size > room) notice = "Puedes adjuntar hasta tres archivos por mensaje"
+                }
+            } finally { uploadingFiles = false }
         }
+    }
+    internal fun removeFile(file:DraftFile) {
+        if (!sending && !uploadingFiles) files = files - file
     }
     internal fun removeImage(image:DraftImage) {
         if (!sending && !preparingImages) attachments = attachments - image
@@ -272,7 +339,13 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         drafts.clear()
         savedAttachments.evictAll()
         attachments = emptyList()
+        fileUpload?.cancel()
+        savedFiles.clear()
+        files = emptyList()
         chatImagesAvailable = false
+        chatFilesAvailable = false
+        deleteSessionsAvailable = false
+        deleteRequest = ""
         draft = ""
         sheet = ""
         dialog = ""
@@ -287,11 +360,12 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             notice = "Sin conexión con el servidor"
             if(type=="workspace") workspace.disconnect()
             if(type=="project_dir") picker.disconnect()
+            if(type=="delete_session") { deleteRequest=""; manageError=notice }
             sending = false
         }
     }
     fun open(project:String, id:String="") {
-        if (call != null || audioOwner != null || recording || transcribing || sending) {
+        if (call != null || audioOwner != null || recording || transcribing || sending || uploadingFiles || deletingSession) {
             notice = "Termina la llamada o espera a que termine el envío"
             return
         }
@@ -301,18 +375,31 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         connection = "Abriendo Pi…"
         send("open","project" to project,"id" to id)
     }
+    internal fun canDelete(item:JSONObject) = ready && canChangeServer && audioOwner == null && deleteSessionsAvailable &&
+        (if (item.str("id") == current) !busy else !item.optBoolean("active"))
+
+    internal fun deleteSession(item:JSONObject) {
+        if (!canDelete(item)) return
+        manageError = ""
+        deleteRequest = UUID.randomUUID().toString()
+        send("delete_session","project" to item.str("project"),"id" to item.str("id"),"request" to deleteRequest)
+    }
+
     fun submit() {
-        if (call != null || !ready || sending || preparingImages || (draft.isBlank() && attachments.isEmpty())) return
+        if (call != null || !ready || sending || preparingImages || uploadingFiles || deletingSession ||
+            (draft.isBlank() && attachments.isEmpty() && files.isEmpty())) return
         val message = draft.trim()
-        if (attachments.isNotEmpty()) {
-            if (!chatImagesAvailable || !modelAcceptsImages) {
-                notice = "Selecciona un modelo que admita imágenes o quita los adjuntos"
-                return
-            }
-            if (message.startsWith("!") || message.startsWith("/")) {
-                notice = "Envía el comando y las imágenes por separado"
-                return
-            }
+        if (attachments.isNotEmpty() && (!chatImagesAvailable || !modelAcceptsImages)) {
+            notice = "Selecciona un modelo que admita imágenes o quita las imágenes adjuntas"
+            return
+        }
+        if (files.isNotEmpty() && !chatFilesAvailable) {
+            notice = "El servidor no admite archivos adjuntos. Quítalos para continuar."
+            return
+        }
+        if ((attachments.isNotEmpty() || files.isNotEmpty()) && (message.startsWith("!") || message.startsWith("/"))) {
+            notice = "Envía el comando y los adjuntos por separado"
+            return
         }
         if (message.startsWith("!")) { dialog = "shell"; return }
         if (message.startsWith("/")) {
@@ -369,9 +456,14 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         }
         pending = UUID.randomUUID().toString()
         sending = true
-        val fields = arrayOf("message" to message, "mode" to mode, "request" to pending)
-        if (attachments.isEmpty()) send("prompt", *fields)
-        else send("prompt", *fields, "images" to JSONArray(attachments.map(DraftImage::rpcContent)))
+        val fields = buildList<Pair<String,Any>> {
+            add("message" to message)
+            add("mode" to mode)
+            add("request" to pending)
+            if (attachments.isNotEmpty()) add("images" to JSONArray(attachments.map(DraftImage::rpcContent)))
+            if (files.isNotEmpty()) add("files" to JSONArray(files.map(DraftFile::id)))
+        }
+        send("prompt", *fields.toTypedArray())
     }
     fun pickFolder(location:String="~") {
         if(!canChangeServer) {
@@ -440,7 +532,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         return true
     }
     private fun canSwitch():Boolean {
-        if(!ready || busy || call != null || transcribing || recording || sending || starting) {
+        if(!ready || busy || !canChangeServer) {
             sheet=""
             notice="Espera a que termine el turno o la grabación"
             return false
@@ -467,8 +559,11 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             "welcome" -> {
                 terminalFrames=msg.optBoolean("terminalFrames")
                 voiceAvailable=msg.optBoolean("voice",true)
+                voiceStream=msg.optBoolean("voiceStream")
                 callAgentAvailable=msg.optBoolean("callAgent")
                 chatImagesAvailable=msg.optBoolean("chatImages")
+                chatFilesAvailable=msg.optBoolean("chatFiles")
+                deleteSessionsAvailable=msg.optBoolean("deleteSessions")
                 if (msg.has("token")) {
                     token = msg.str("token")
                     if (runCatching { vault.save(token!!) }.isFailure) {
@@ -514,11 +609,16 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                 terminalConnection++
                 val next = msg.getJSONObject("state")
                 if (current != next.str("id")) {
+                    stopRecording(false)
+                    transcribing = false
                     if(project!=next.str("project")) workspace=ProjectBrowser(this)
                     drafts[current] = draft
                     draft = drafts[next.str("id")].orEmpty()
                     if (attachments.isNotEmpty()) savedAttachments.put(current,attachments)
                     attachments = savedAttachments.remove(next.str("id")).orEmpty()
+                    fileUpload?.cancel()
+                    if (files.isNotEmpty() && current.isNotBlank()) savedFiles[current] = files
+                    files = savedFiles.remove(next.str("id")).orEmpty()
                     stats = JSONObject()
                     branches = emptyList()
                     tree = emptyList()
@@ -547,6 +647,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             }
             "state" -> {
                 val next = msg.getJSONObject("state")
+                if (current != next.str("id")) {
+                    stopRecording(false)
+                    transcribing = false
+                }
                 if (current != next.str("id") || next.optBoolean("native") || next.optBoolean("terminalLocked") || next.optBoolean("bash")) endCall()
                 state = next
                 state.optJSONObject("stats")?.let {stats=it}
@@ -583,8 +687,34 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                 sending = false
                 draft = ""
                 attachments = emptyList()
+                files = emptyList()
             }
             "list" -> sessions = msg.objects("sessions")
+            "session_deleted" -> {
+                val id = msg.str("id")
+                if (id.isBlank()) return
+                if (msg.str("request") == deleteRequest) deleteRequest = ""
+                sessions = sessions.filterNot { it.str("id") == id }
+                drafts.remove(id)
+                savedAttachments.remove(id)
+                savedFiles.remove(id)
+                if (current == id) {
+                    val fallback = project
+                    draft = ""
+                    attachments = emptyList()
+                    files = emptyList()
+                    state = JSONObject()
+                    rows.clear()
+                    questions = emptyList()
+                    stats = JSONObject()
+                    workspace = ProjectBrowser(this)
+                    branches = emptyList()
+                    tree = emptyList()
+                    more = false
+                    vault.prefs.edit().remove("session").apply()
+                    open(fallback)
+                }
+            }
             "get_available_models" -> models = msg.objects("models")
             "get_session_stats" -> stats = msg.getJSONObject("stats")
             "provider_usage" -> {fetchingUsage=false;usage=msg}
@@ -599,9 +729,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             "get_tree" -> tree = msg.objects("entries")
             "export_html" -> notice = "HTML guardado en " + msg.str("path")
             "call_prepare", "call_filter" -> if (msg.str("session") == current) call?.decision(msg)
+            "voice_result" -> speech?.receive(msg)
             "transcript" -> {
                 if (audioOwner != null) finishCallAudio(msg.str("text"))
-                else if (transcribing) {
+                else if (transcribing && speech == null) {
                     transcribing = false
                     draft = (draft + " " + msg.str("text")).trim()
                 }
@@ -609,6 +740,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             "draft" -> draft = msg.str("text")
             "notice" -> notice = msg.str("text")
             "error" -> {
+                if (msg.str("action") == "voice_stream") { speech?.receive(msg); return }
                 starting=false
                 if(msg.str("action") in listOf("admin","provider_key","provider_logout","provider_add","preference","oauth_begin","oauth_answer")) {
                     saving=false
@@ -617,6 +749,13 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
                     return
                 }
                 when (msg.str("action")) {
+                    "delete_session" -> {
+                        if (deleteRequest.isNotEmpty() && msg.str("request") == deleteRequest) {
+                            deleteRequest = ""
+                            if (sheet == "chats") manageError = msg.str("error") else notice = msg.str("error")
+                        }
+                        return
+                    }
                     "project_dir" -> {picker.receive(msg);return}
                     "workspace" -> {workspace.receive(msg);return}
                     "provider_usage" -> {fetchingUsage=false;usage=JSONObject().put("error",msg.str("error")); return}
@@ -643,7 +782,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         }
     }
 
-    fun startCall() = startCall(AndroidCallAudio(getApplication()))
+    fun startCall() {
+        if (!VoiceService.begin(this) { startCall(AndroidCallAudio(getApplication())) })
+            notice = "No se pudo iniciar el servicio de voz"
+    }
     internal fun startCall(audio: CallAudio) {
         if (!ready || !voiceAvailable || !callAgentAvailable || !showCallButton || !canChangeServer ||
             current.isBlank() || sheet.isNotEmpty() || dialog.isNotEmpty() ||
@@ -651,6 +793,7 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         if (audioOwner != null) { notice = "Espera al final del último audio"; return }
         val agent = VoiceCall(this, audio)
         call = agent
+        speech = if (voiceStream) SpeechPipe(this, agent) else null
         agent.start(viewModelScope)
     }
     internal fun callAudio(agent: VoiceCall, pcm: ByteArray): Boolean {
@@ -667,13 +810,23 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     }
     fun endCall() {
         val agent = call ?: return
+        speech?.close()
+        speech = null
         call = null
         agent.close()
+        VoiceService.finish(this)
     }
     fun record() {
-        if (!ready || call != null || recorder != null || transcribing) return
+        if (!VoiceService.begin(this) { recordWithService() })
+            notice = "No se pudo iniciar el servicio de voz"
+    }
+    private fun recordWithService() {
+        if (!ready || call != null || recorder != null || transcribing || uploadingFiles || deletingSession) return
         if (audioOwner != null) { notice = "Espera al final del último audio"; return }
-        val mic = Recorder()
+        val high = precise
+        val pipe = if (voiceStream && !high) SpeechPipe(this, null) else null
+        val mic = Recorder(streaming = pipe != null)
+        speech = pipe
         recorder = mic
         recording = true
         seconds = 0
@@ -681,9 +834,10 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
         viewModelScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    mic.record { time, peak ->
+                    mic.record { time, peak, packet ->
                         viewModelScope.launch {
                             if (mic === recorder) {
+                                pipe?.append(packet)
                                 seconds = time
                                 if (levels.size >= 32) levels.removeAt(0)
                                 levels.add(peak)
@@ -695,11 +849,17 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
             if (mic !== recorder) return@launch
             recorder = null
             recording = false
+            VoiceService.finish(this@Chat)
             val data = result.getOrNull()
-            if (data == null) notice = "No se pudo usar el micrófono"
-            else if (data.size < 8000) notice = "Grabación demasiado corta"
-            else {
-                send("voice_mode","precise" to precise)
+            if (data == null || mic.byteCount < 8000) {
+                pipe?.close()
+                speech = null
+                notice = if (data == null) "No se pudo usar el micrófono" else "Grabación demasiado corta"
+            } else if (pipe != null) {
+                transcribing = true
+                pipe.append(byteArrayOf(), final = true)
+            } else {
+                send("voice_mode","precise" to high)
                 if (socket?.send(data.toByteString()) == true) transcribing = true
                 else notice = "No se ha podido transmitir el audio"
             }
@@ -707,7 +867,16 @@ class Chat(app: Application,val server:ServerProfile=ServerProfile.initial) : An
     }
     fun stopRecording(keep:Boolean) {
         recorder?.stop()
-        if (!keep) { recorder = null; recording = false }
+        if (!keep) {
+            recorder = null
+            recording = false
+            if (call == null) {
+                VoiceService.finish(this)
+                if (speech != null) transcribing = false
+                speech?.close()
+                speech = null
+            }
+        }
     }
     fun deactivate() {
         endCall()

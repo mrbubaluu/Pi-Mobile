@@ -1,5 +1,13 @@
 package dev.pimobile
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -56,7 +64,11 @@ fun Conversation(vm:Chat) {
     if (vm.dialog in listOf("provider","preference","oauth")) { ManageDialog(vm); return }
     if (vm.state.optBoolean("native")) { NativeScreen(vm); return }
     if (vm.sheet.isNotEmpty()) {
-        pages.SaveableStateProvider(vm.sheet) { Panel(vm) { editAvatar = true } }
+        key(vm.sheet) {
+            MenuEntrance {
+                pages.SaveableStateProvider(vm.sheet) { Panel(vm) { editAvatar = true } }
+            }
+        }
         if (editAvatar && vm.sheet == "theme") CallAvatarEditor(avatars, inCall = false) { editAvatar = false }
         vm.questions.firstOrNull()?.let { q -> key(q.str("id")) { Extension(vm,q) } }
         return
@@ -78,6 +90,16 @@ fun Conversation(vm:Chat) {
         }
     }
     val call = vm.call
+    var askedVoiceNotifications by rememberSaveable { mutableStateOf(false) }
+    val voiceNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(call, vm.recording) {
+        if ((call != null || vm.recording) && !askedVoiceNotifications &&
+            android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askedVoiceNotifications = true
+            voiceNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val focus = LocalFocusManager.current
     LaunchedEffect(vm.sheet,vm.dialog) {
         if (vm.sheet.isNotEmpty() || vm.dialog.isNotEmpty()) focus.clearFocus()
@@ -125,7 +147,9 @@ fun Conversation(vm:Chat) {
                 vm.busy -> "Pi está trabajando"
                 else -> ""
             }
-            if (status.isNotBlank()) {
+            AnimatedVisibility(visible=status.isNotBlank(),
+                enter=fadeIn(tween(160)) + expandVertically(tween(200, easing=FastOutSlowInEasing)),
+                exit=fadeOut(tween(120)) + shrinkVertically(tween(160))) {
                 Row(Modifier.padding(start=12.dp,end=12.dp,bottom=6.dp).fillMaxWidth()
                         .background(Surface.copy(.96f),CircleShape).padding(horizontal=14.dp,vertical=5.dp), verticalAlignment=Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth=2.dp)
@@ -134,7 +158,7 @@ fun Conversation(vm:Chat) {
                     if (state.optBoolean("streaming")) {
                         val label = if (vm.mode=="steer") "Redirigir" else "En cola"
                         Text(label + if (call==null) " ▾" else " ⇄",color=Mint,fontSize=13.sp,
-                            modifier=Modifier.clickable {
+                            modifier=Modifier.clickable(enabled=status.isNotBlank()) {
                                 if (call==null) vm.show("queue")
                                 else vm.mode = if (vm.mode=="steer") "followUp" else "steer"
                             }.padding(6.dp))
@@ -146,8 +170,10 @@ fun Conversation(vm:Chat) {
                     modifier=Modifier.padding(horizontal=14.dp,vertical=3.dp).background(Surface,RoundedCornerShape(14.dp))
                             .clickable(enabled=call==null) {vm.show("queue")}.padding(horizontal=10.dp,vertical=4.dp))
             }
-            if (vm.notice.isNotBlank()) {
-                LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
+            if (vm.notice.isNotBlank()) LaunchedEffect(vm.notice) { delay(8500); vm.notice = "" }
+            AnimatedVisibility(visible=vm.notice.isNotBlank(),
+                enter=fadeIn(tween(160)) + expandVertically(tween(200, easing=FastOutSlowInEasing)),
+                exit=fadeOut(tween(120)) + shrinkVertically(tween(160))) {
                 Row(Modifier.padding(horizontal=12.dp,vertical=5.dp).fillMaxWidth().background(Raised,RoundedCornerShape(15.dp)),
                     verticalAlignment=Alignment.CenterVertically) {
                     Text(vm.notice, Modifier.weight(1f).padding(12.dp),fontSize=14.sp,color=Ink,maxLines=5)
@@ -253,26 +279,68 @@ private fun Welcome(vm:Chat) {
 @Composable
 fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
     val focus = LocalFocusManager.current
-    val canSend = vm.ready && !vm.starting && !vm.sending && !vm.transcribing && !vm.preparingImages &&
-        !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
-    val hasMessage = vm.draft.isNotBlank() || vm.attachments.isNotEmpty()
-    var pickerSession by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val canSend = vm.ready && vm.canChangeServer && !vm.state.optBoolean("bash") && !vm.state.optBoolean("terminalLocked")
+    val hasMessage = vm.draft.isNotBlank() || vm.attachments.isNotEmpty() || vm.files.isNotEmpty()
+    var pickerSession by rememberSaveable(vm.server.id) { mutableStateOf("") }
+    var fileSession by rememberSaveable(vm.server.id) { mutableStateOf("") }
+    var cameraSession by rememberSaveable(vm.server.id) { mutableStateOf("") }
+    var cameraFile by rememberSaveable(vm.server.id) { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MaxChatImages)) { uris ->
         vm.attachImages(pickerSession,uris)
         pickerSession = ""
     }
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.attachFiles(fileSession,uris)
+        fileSession = ""
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        ChatCamera.find(context,cameraFile)?.let { file ->
+            if (taken) vm.attachImages(cameraSession,listOf(ChatCamera.uri(context,file)),temporary=file)
+            else file.delete()
+        }
+        cameraFile = ""
+        cameraSession = ""
+    }
     val imageLabel = if (vm.modelAcceptsImages) "Adjuntar imágenes" else "El modelo activo no admite imágenes"
     val canAttach = canSend && vm.modelAcceptsImages && vm.attachments.size < MaxChatImages
-    val pickImages = {
+    val pickImages:()->Unit = {
         focus.clearFocus()
         pickerSession = vm.current
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
-    val imageInMenu = vm.draft.isNotEmpty() && vm.chatImagesAvailable && !vm.transcribing
-    var actionsOpen by remember(vm.current, imageInMenu, vm.recording, vm.ready) { mutableStateOf(false) }
+    val takePhoto:()->Unit = {
+        focus.clearFocus()
+        runCatching {
+            val file = ChatCamera.create(context)
+            cameraSession = vm.current
+            cameraFile = file.name
+            camera.launch(ChatCamera.uri(context,file))
+        }.onFailure {
+            ChatCamera.find(context,cameraFile)?.delete()
+            cameraFile = ""
+            cameraSession = ""
+            vm.notice = "No se pudo abrir la cámara"
+        }
+    }
+    val imageInMenu = vm.draft.isNotEmpty() && vm.chatImagesAvailable && !vm.transcribing && !vm.recording
+    val fileInMenu = vm.chatFilesAvailable && !vm.transcribing && !vm.recording
+    var actionsOpen by remember(vm.current, imageInMenu, fileInMenu, vm.ready) { mutableStateOf(false) }
+    var imageMenuOpen by remember(vm.current, vm.draft.isEmpty(), vm.ready) { mutableStateOf(false) }
+    val imageOptions: @Composable ColumnScope.(() -> Unit) -> Unit = { dismiss ->
+        DropdownMenuItem(text={Text(imageLabel)},leadingIcon={Icon(icons.Image,null)},
+            enabled=canAttach,onClick={dismiss();pickImages()})
+        DropdownMenuItem(text={Text("Hacer foto")},leadingIcon={Icon(icons.PhotoCamera,null)},
+            enabled=canAttach,onClick={dismiss();takePhoto()})
+    }
     val mint = Mint
     Column(Modifier.padding(horizontal=12.dp).padding(bottom=12.dp).fillMaxWidth()
+        .animateContentSize(tween(200, easing=FastOutSlowInEasing))
         .background(Surface,RoundedCornerShape(32.dp)).border(1.dp,Edge,RoundedCornerShape(32.dp)).padding(6.dp)) {
+        if ((vm.recording || vm.transcribing) && vm.voicePreview.isNotBlank()) {
+            Text(vm.voicePreview.takeLast(170), color=Muted, fontSize=15.sp, maxLines=4,
+                modifier=Modifier.padding(horizontal=14.dp, vertical=6.dp))
+        }
         if (vm.recording) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Action(icons.DeleteOutline,"Descartar",Red) {vm.stopRecording(false)}
@@ -290,7 +358,7 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
             if (vm.transcribing) {
                 Row(Modifier.padding(15.dp),verticalAlignment=Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
-                    Text(if(vm.precise) "Whisper Turbo · Transcribiendo…" else "Parakeet · Transcribiendo…",color=Ink,modifier=Modifier.padding(start=10.dp))
+                    Text(if(vm.precise) "Whisper Turbo · Transcribiendo…" else "Finalizando dictado…",color=Ink,modifier=Modifier.padding(start=10.dp))
                 }
             } else {
                 if (vm.attachments.isNotEmpty()) {
@@ -304,6 +372,19 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                                 }
                             }
                         } }
+                    }
+                }
+                vm.files.forEach { file -> key(file.id) {
+                    Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Icon(icons.AttachFile,null,tint=Mint,modifier=Modifier.size(18.dp))
+                        Text(file.name,Modifier.weight(1f).padding(start=8.dp),color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Action(icons.Close,"Quitar archivo ${file.name}",enabled=!vm.sending && !vm.uploadingFiles) { vm.removeFile(file) }
+                    }
+                } }
+                if (vm.uploadingFiles) {
+                    Row(Modifier.padding(horizontal=14.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                        Text("Subiendo archivos…",Modifier.padding(start=10.dp),color=Muted)
                     }
                 }
                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -320,7 +401,12 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                     if (vm.preparingImages) {
                         CircularProgressIndicator(Modifier.padding(horizontal=13.dp).size(19.dp),strokeWidth=2.dp)
                     } else if (vm.draft.isEmpty() && vm.chatImagesAvailable) {
-                        Action(icons.Image,imageLabel,enabled=canAttach,click=pickImages)
+                        Box {
+                            Action(icons.Image,imageLabel,enabled=canAttach) { imageMenuOpen=true }
+                            DropdownMenu(expanded=imageMenuOpen,onDismissRequest={imageMenuOpen=false}) {
+                                imageOptions { imageMenuOpen=false }
+                            }
+                        }
                     }
                 }
             }
@@ -328,12 +414,18 @@ fun Composer(vm:Chat, phone:()->Unit, record:()->Unit) {
                 Box {
                     Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).background(Raised)) {
                         Action(icons.Add,"Acciones",enabled=vm.ready) {
-                            if (imageInMenu) actionsOpen=true else vm.show("commands")
+                            if (imageInMenu || fileInMenu) actionsOpen=true else vm.show("commands")
                         }
                     }
-                    if (imageInMenu) DropdownMenu(expanded=actionsOpen,onDismissRequest={actionsOpen=false}) {
-                        DropdownMenuItem(text={Text(imageLabel)},leadingIcon={Icon(icons.Image,null)},
-                            enabled=canAttach,onClick={actionsOpen=false;pickImages()})
+                    if (imageInMenu || fileInMenu) DropdownMenu(expanded=actionsOpen,onDismissRequest={actionsOpen=false}) {
+                        if (imageInMenu) imageOptions { actionsOpen=false }
+                        if (fileInMenu) DropdownMenuItem(text={Text("Adjuntar archivos")},leadingIcon={Icon(icons.AttachFile,null)},
+                            enabled=canSend && vm.files.size < MaxChatFiles,onClick={
+                                actionsOpen=false
+                                focus.clearFocus()
+                                fileSession=vm.current
+                                documents.launch(arrayOf("*/*"))
+                            })
                         DropdownMenuItem(text={Text("Acciones y comandos")},leadingIcon={Icon(icons.Terminal,null)},
                             onClick={actionsOpen=false;vm.show("commands")})
                     }

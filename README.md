@@ -1,6 +1,6 @@
 # Pi Mobile
 
-**0.7.1 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
+**0.9.0 · Android 8 o posterior · Pi Coding Agent 1.11.0 · Node.js 22.23.1**
 
 Controla Pi en tus servidores desde un chat de Android. Puedes dictar en español, [activar la llamada opcional con un LLM local](docs/voz/llamada.md), seguir herramientas mientras se ejecutan, revisar el código y los cambios de Git, consultar el consumo del proveedor o abrir una terminal real. Una misma APK admite varios servidores de Tailscale y cada servidor puede autorizar varios móviles por separado.
 
@@ -28,11 +28,17 @@ Los mensajes se desplazan por detrás de la cabecera y del cuadro de escritura f
 
 ### Imágenes en el chat
 
-- Con el cuadro de escritura vacío, toca el botón circular de imagen a la derecha del campo. Si ya hay texto, encontrarás la misma opción en el botón **+** de la izquierda. Puedes elegir hasta tres fotos o capturas. Puedes quitarlas antes de enviar o mandarlas sin texto. La app reduce cada imagen a un máximo de 1600 píxeles por lado y la convierte a JPEG (hasta 800 KiB). El modelo activo debe admitir imágenes: Pi las envía como contenido visual a la API del proveedor, no como enlaces. Las imágenes enviadas pueden quedar en el historial de Pi. Si retiras mensajes de la cola para recuperarlos en el borrador, Pi solo devuelve el texto.
+- Con el cuadro de escritura vacío, toca el botón circular de imagen a la derecha del campo. Si ya hay texto, encontrarás las mismas opciones en el botón **+** de la izquierda. Usa **Hacer foto** para abrir la cámara o **Adjuntar imágenes** para abrir la galería. Puedes añadir hasta tres imágenes. Puedes quitarlas antes de enviar o mandarlas sin texto. La app reduce cada imagen a un máximo de 1600 píxeles por lado y la convierte a JPEG (hasta 800 KiB). El modelo activo debe admitir imágenes: Pi las envía como contenido visual a la API del proveedor, no como enlaces. Las imágenes enviadas pueden quedar en el historial de Pi. Si retiras mensajes de la cola para recuperarlos en el borrador, Pi solo devuelve el texto.
 - Para una imagen con URL, pídele a Pi que la devuelva como `![Descripción](https://ejemplo.com/imagen.png)`. El chat también reconoce enlaces HTTPS directos a JPG, PNG, WebP o GIF. Toca **Ver imagen de…** para cargar la vista previa: el móvil se conecta a ese sitio solo al tocar y no le envía el token de Pi Mobile. La caducidad de estos enlaces depende del sitio de origen.
 - Para ver una imagen que Pi haya creado en el servidor, pídele que abra el archivo con la herramienta `read`. La imagen aparece en el chat sin publicarla en Internet. Las vistas previas de adjuntos y herramientas se sirven por el mismo puente TLS de Tailscale y requieren un móvil vinculado. Los enlaces privados caducan a los **5 minutos** (o antes si se llena la caché o se reinicia el puente); esto no borra el archivo ni el historial de Pi.
 
-Para habilitar los adjuntos, actualiza tanto la APK como el puente.
+### Archivos e historial
+
+- En **+ → Adjuntar archivos**, elige hasta tres archivos por mensaje, de hasta **20 MiB** cada uno. Se suben al servidor en cuanto los seleccionas. Puedes quitarlos del borrador antes de enviar. Al enviar (con o sin texto), Pi recibe las rutas absolutas; puede usar sus herramientas para abrir los archivos. No se envían como contenido visual ni hace falta un modelo que admita imágenes.
+- El puente guarda estos archivos de forma privada en `uploads/` dentro de `PI_MOBILE_HOME` (por defecto, `~/.config/pi-mobile/`), con un límite global de **512 MiB**. Los limpia a los **7 días**, incluso si no llegaste a enviar el mensaje. Las rutas permanecen en el historial, pero pasado ese plazo pueden dejar de funcionar. Pídele a Pi que copie al proyecto los archivos que quieras conservar.
+- En **Conversaciones → Recientes**, toca la papelera junto a un chat y confirma **Eliminar**. Esto borra el historial de Pi para ese chat del servidor, no los archivos del proyecto ni sus adjuntos. Si es el chat que tienes abierto, se abre uno nuevo en el mismo proyecto. No puedes eliminar un chat mientras haya un turno en curso o esté abierto en otro móvil. Cierra también cualquier Pi de escritorio que esté usando esa conversación antes de borrarla.
+
+Para habilitar el envío de archivos y el borrado del historial, actualiza tanto la APK como el puente.
 
 ### Arquitectura
 
@@ -46,7 +52,7 @@ Puente Node.js de cada servidor Linux
   ├─ Consultas de cuota → proveedor activo, a petición del usuario
   ├─ node-pty y xterm → Pi interactivo o Bash
   ├─ Git y sistema de archivos → proyecto abierto
-  ├─ Python opcional → Parakeet y Whisper en CPU
+  ├─ Python opcional → Nemotron Streaming o Whisper Turbo en CPU
   └─ Llamada opcional → Qwen3 local por socket Unix privado de llama.cpp
 ```
 
@@ -58,7 +64,7 @@ El móvil se conecta al puente de un servidor a la vez. Cada servidor conserva s
 
 Utiliza Linux con systemd de usuario y una cuenta normal. Instala [Tailscale](https://tailscale.com/download/linux), incorpora el equipo a tu red y permite desde tus móviles el puerto TCP 8787 de ese servidor. Mantén el puerto sin publicar en Internet. El instalador usa la IPv4 de `tailscale0`. El perfil de Android admite direcciones de `100.64.0.0/10`.
 
-Necesitas Git, Bash, Node.js 22.19 o posterior, npm, OpenSSL, Python 3, make, g++ y las cabeceras de Node para compilar `node-pty`. Para el dictado instala además `python3-venv` y curl. En Debian o Ubuntu puedes preparar los paquetes del sistema así, con Node.js y npm ya instalados y actualizados.
+Necesitas Git, Bash, Node.js 22.19 o posterior, npm, OpenSSL, Python 3, make, g++ y las cabeceras de Node para compilar `node-pty`. Para el dictado usa Python 3.10 o posterior e instala además `python3-venv` y curl. En Debian o Ubuntu puedes preparar los paquetes del sistema así, con Node.js y npm ya instalados y actualizados.
 
 ```bash
 sudo apt install git openssl ca-certificates build-essential python3 python3-venv curl
@@ -251,7 +257,7 @@ El puente solicita los datos de cuota a direcciones fijas del proveedor usando l
 | Botón + | Comandos de extensiones, plantillas y habilidades que Pi anuncie en RPC. `!comando` ejecuta Bash con confirmación y añade la salida al contexto. `!!comando` la excluye. |
 | Ajustes | Renombrar, consultar uso y coste, compactar contexto, ver el árbol, bifurcar desde una pregunta, duplicar una rama, exportar HTML al servidor, configurar reintentos y desconectar. |
 | Extensiones | Confirmación, selección, preguntas de texto, editor, avisos, estado y widgets de texto. |
-| Voz | PCM mono a 16 kHz, máximo 120 s. Parakeet v3 en CPU o Whisper Turbo en español. La grabación se procesa en memoria. Solo se envía al proveedor lo que confirmes como mensaje. |
+| Voz | PCM mono a 16 kHz, máximo 120 s. Nemotron en directo en CPU o Whisper Turbo en español. La grabación se procesa en memoria. Solo se envía al proveedor lo que confirmes como mensaje. |
 
 ## Gestión desde el móvil
 
@@ -293,13 +299,13 @@ Cada sesión admite una terminal a la vez, reservada al dispositivo que la abri�
 
 <img src="docs/capturas/call.png" width="260" alt="Llamada en silencio con Pi trabajando en el chat actual">
 
-El botón del **teléfono** abre una llamada en el chat actual, también si Pi ya está trabajando. **No hay revisión antes de enviar**: habla en frases y deja una pausa de aproximadamente un segundo. Qwen interpreta la transcripción antes de enviar la petición al modelo elegido en ese chat sin tocar tu borrador. Durante un turno, toca **Redirigir ⇄** para alternar entre dar indicaciones ahora y ponerlas en cola. Las solicitudes de autorización se resuelven en pantalla, no por voz. La burbuja de la llamada muestra qué está activo: el micrófono, la transcripción local, Qwen, el modelo del chat o la voz de Pi.
+El botón del **teléfono** abre una llamada en el chat actual, también si Pi ya está trabajando. **No hay revisión antes de enviar**: habla en frases y deja una pausa de aproximadamente un segundo. Qwen clasifica la transcripción definitiva sin reescribirla antes de enviar la petición al modelo elegido en ese chat sin tocar tu borrador. Durante un turno, toca **Redirigir ⇄** para alternar entre dar indicaciones ahora y ponerlas en cola. Las solicitudes de autorización se resuelven en pantalla, no por voz. La burbuja de la llamada muestra qué está activo: el micrófono, la transcripción local, Qwen, el modelo del chat o la voz de Pi.
 
 El **avatar de llamada** respira sobre el chat. La sombra es más intensa alrededor del avatar y se desvanece hacia fuera, sin impedir que desplaces o uses el chat. El avatar se agranda con tu voz, pulsa con los mensajes nuevos y la lectura de Pi, y se reduce en silencio. Toca la **paleta** en la cabecera para elegir Órbita azul, Nube, Pi Bot, Brasa o **Solo chat** (sin avatar ni sombreado). Pulsa ✓ para aplicar la elección.
 
 Con **Importar GIF** puedes añadir hasta 12 GIF de hasta 8 MB y 1024 píxeles por lado. Tras elegir el archivo, arrástralo y ajusta el zoom en la vista previa circular. Pulsa **Guardar GIF** para añadirlo a la galería y ✓ para usarlo en la llamada. El recorte conserva la animación y se guarda solo en el móvil, sin modificar el GIF original.
 
-En **Administrar avatares**, dentro de **Personalizados**, puedes eliminar GIF antiguos de la galería sin borrar los archivos originales. Si eliminas el que está en uso, se vuelve a **Órbita azul**. Si el selector de Android cubre la app, la llamada se cierra como siempre; para importar antes de llamar, ve a **Opciones de Pi → Tema → Avatar de llamada**.
+En **Administrar avatares**, dentro de **Personalizados**, puedes eliminar GIF antiguos de la galería sin borrar los archivos originales. Si eliminas el que está en uso, se vuelve a **Órbita azul**. El selector de Android puede cubrir la app sin cerrar la llamada; para importar antes de llamar, ve a **Opciones de Pi → Tema → Avatar de llamada**.
 
 | Control | Efecto |
 | --- | --- |
@@ -309,11 +315,13 @@ En **Administrar avatares**, dentro de **Personalizados**, puedes eliminar GIF a
 | Cuadrado | Interrumpe el trabajo de Pi, no la llamada. |
 | Teléfono rojo o Atrás | Cierra el micrófono y la lectura. Pi sigue trabajando. |
 
-**Silencio no apaga el micrófono.** El detector del móvil sigue enviando fragmentos de voz por el canal cifrado al transcriptor local de tu servidor. Android comprueba la orden de reactivación y descarta el resto sin enviarlo a Qwen, al chat, al borrador ni al proveedor del modelo. No distingue quién habla. Para una conversación privada, cuelga. La llamada funciona en primer plano: mantiene encendida la pantalla y termina al dejar la app, bloquear el móvil, cambiar de sesión o perder la conexión. No se reinicia automáticamente.
+**Silencio no apaga el micrófono.** El detector del móvil sigue enviando fragmentos de voz por el canal cifrado al transcriptor local de tu servidor. Android comprueba la orden de reactivación y descarta el resto sin enviarlo a Qwen, al chat, al borrador ni al proveedor del modelo. No distingue quién habla. Para una conversación privada, cuelga. La llamada continúa al dejar la app o bloquear el móvil mediante un servicio de primer plano. La notificación permite volver al chat, silenciar o colgar; concede el permiso de notificaciones para verla en la barra y el panel. Si lo deniegas, Android muestra el servicio en el gestor de aplicaciones activas. La llamada termina al colgar, cambiar de sesión o perder la conexión; Android también puede detenerla si destruye la actividad o el proceso. No se reinicia automáticamente.
 
-`VoiceCall` coordina cada llamada en Android. Detecta actividad en bloques de 40 ms y usa siempre el [motor rápido](#dictado-local) del servidor. Si pasa un minuto sin pausa descarta esa frase y pide repetirla. Si el transcriptor se satura, la llamada se corta con un aviso.
+**Hablar mientras Pi lee** baja el volumen de la lectura al detectar voz sostenida y corta la narración local sin esperar al servidor. No aborta la ejecución: usa el cuadrado para detener el trabajo. El altavoz usa la ruta de comunicación y la cancelación de eco del dispositivo cuando está disponible. [Pruebas acústicas y de rendimiento](docs/voz/llamada.md#primera-prueba-sin-modificar-archivos).
 
-El puente arranca **Qwen3-1.7B Q4_K_M** en CPU al iniciar la llamada. El modelo recibe cada frase por separado, sin historial, credenciales ni herramientas de Pi. Filtra el ruido y las conversaciones ajenas, limpia muletillas y procesa rectificaciones. Por ejemplo, «Pon el fondo verde, perdón, amarillo» puede dar «Pon el fondo amarillo». Si la frase es dudosa, la app pide repetirla. Si falla el LLM, no se reenvía la transcripción en bruto. El filtro **puede equivocarse** y no sustituye al silencio ni a la revisión manual del dictado. Los envíos aceptados tienen los mismos permisos que los del chat.
+`VoiceCall` coordina cada llamada en Android. Detecta actividad con Silero en bloques de 32 ms y usa siempre el [motor rápido](#dictado-local) del servidor. Si pasa un minuto sin pausa descarta esa frase y pide repetirla. Si el transcriptor se satura, la llamada se corta con un aviso.
+
+El puente arranca **Qwen3-1.7B Q4_K_M** en CPU al iniciar la llamada. El modelo recibe cada frase por separado, sin historial, credenciales ni herramientas de Pi. Solo puede responder **ENVIAR**, **IGNORAR** o **DUDAR**. Si autoriza una petición, se conserva íntegra la transcripción final, incluidas las muletillas, negaciones y correcciones. No puede recuperar palabras que omitió el transcriptor. Si la frase es dudosa, la app pide repetirla. Si falla el LLM, no se reenvía la transcripción en bruto. El filtro **puede equivocarse** y no sustituye al silencio ni a la revisión manual del dictado. Los envíos aceptados tienen los mismos permisos que los del chat.
 
 `scripts/call-agent.sh` instala en `~/.config/pi-mobile/call/` [llama.cpp b13689](https://github.com/ggml-org/llama.cpp/releases/tag/b13689) para Linux x86_64 y [Qwen3-1.7B cuantizado por Unsloth](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) (Apache 2.0). Verifica las descargas por SHA-256. El proceso usa un socket Unix privado, sin puerto de red, y se cierra tras cinco minutos de inactividad. En el Intel N100 usó unos 1,4 GB de RAM; en pruebas con frases cortas tardó unos 7 s en prepararse y entre 0,6 y 2 s por petición una vez caliente, además de la pausa y el dictado. Las cifras dependen de la carga y de la longitud de la frase.
 
@@ -321,9 +329,11 @@ La lectura utiliza una voz **de español sin conexión** del motor de síntesis 
 
 ## Dictado local
 
-**Opciones de Pi → Dictado local** permite cambiar entre dos motores. El modo rápido carga Parakeet TDT 0.6B v3 INT8 al arrancar el servicio y detecta el idioma automáticamente. Mantiene cerca de 1 GB de memoria en este servidor y reutiliza el modelo entre grabaciones. Si no puede cargarse, usa Whisper small local. El modo de mayor precisión usa Whisper large-v3-turbo INT8 con idioma español y carga el modelo al solicitarlo. Puede tardar más que la duración del audio. No se usa un servicio remoto de transcripción ni se guardan las grabaciones. Las descargas de pesos solo ocurren durante la instalación.
+El dictado iniciado en el chat sigue grabando si bloqueas el teléfono o sales de la app. La notificación permite terminar la grabación; la transcripción se incorpora al borrador, sin enviarse automáticamente. El límite sigue siendo de 120 segundos. Si Android detiene la aplicación o se pierde la conexión, la grabación puede interrumpirse.
 
-Se compararon los tres motores con los primeros 20 identificadores distintos de la partición de desarrollo de [FLEURS es_419 de Google](https://huggingface.co/datasets/google/fleurs). Fueron 212,16 segundos de voz leída y 449 palabras en un Intel N100 con tres hilos. Cada tiempo total incluye la primera inferencia y excluye la carga inicial de los pesos. El servidor ejecutaba otras tareas en paralelo, por lo que las cifras de tiempo son orientativas.
+**Opciones de Pi → Dictado local** permite cambiar entre dos motores. El modo rápido usa **Nemotron 3.5 ASR Streaming 0.6B INT8** con detección automática de idioma. La llamada y el dictado rápido envían audio mientras hablas y muestran resultados provisionales. Solo el texto final del dictado se añade al borrador; descartar no lo modifica. El modelo ocupa aproximadamente 1 GiB en las pruebas del N100. Para el modo de mayor precisión en español se descarga de RAM el motor rápido antes de cargar Whisper large-v3-turbo INT8 bajo demanda. La siguiente petición rápida vuelve a cargar Nemotron. Puede tardar más que la duración del audio. No se usa un servicio remoto de transcripción ni se guardan las grabaciones. Las descargas de pesos solo ocurren durante la instalación.
+
+[Mediciones de Nemotron en el N100 y prueba reproducible](docs/voz/llamada.md#prueba-aislada-de-stt-incremental). Los resultados siguientes son **históricos**, de antes de la migración. Se compararon los tres motores con los primeros 20 identificadores distintos de la partición de desarrollo de [FLEURS es_419 de Google](https://huggingface.co/datasets/google/fleurs). Fueron 212,16 segundos de voz leída y 449 palabras en un Intel N100 con tres hilos. Cada tiempo total incluye la primera inferencia y excluye la carga inicial de los pesos. El servidor ejecutaba otras tareas en paralelo, por lo que las cifras de tiempo son orientativas.
 
 | Motor local | Errores de palabra | WER | Tiempo total | Mediana por clip |
 | --- | ---: | ---: | ---: | ---: |
@@ -331,9 +341,9 @@ Se compararon los tres motores con los primeros 20 identificadores distintos de 
 | Parakeet v3 | 17 | 3,79 % | 42,21 s | 1,86 s |
 | Whisper Turbo | 14 | 3,12 % | 357,63 s | 18,17 s |
 
-La tasa de error cuenta sustituciones, omisiones e inserciones y normaliza mayúsculas y puntuación. Es una muestra pequeña de español latinoamericano leído. No determina el mejor motor para todos los acentos, ruido o términos técnicos. Para repetir la comparación, prepara `dev.tsv` y la carpeta de audios `dev/` de esa partición, enlaza las carpetas `parakeet` y `turbo` del directorio privado, instala ffmpeg y ejecuta `scripts/benchmark.py` con el Python del entorno de voz y el argumento `parakeet`, `small` o `turbo`.
+La tasa de error cuenta sustituciones, omisiones e inserciones y normaliza mayúsculas y puntuación. Es una muestra pequeña de español latinoamericano leído. No determina el mejor motor para todos los acentos, ruido o términos técnicos. Para repetir la comparación, prepara `dev.tsv` y la carpeta de audios `dev/` de esa partición, enlaza las carpetas `parakeet` y `turbo` del directorio privado, instala ffmpeg y ejecuta `scripts/benchmark.py` con un entorno de comparación independiente (`onnx-asr==0.13.0` para Parakeet) y el argumento `parakeet`, `small` o `turbo`.
 
-Se utiliza [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) en su [exportación ONNX INT8 de istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Whisper Turbo de OpenAI](https://huggingface.co/openai/whisper-large-v3-turbo) se usa con la [conversión de Mobius Labs](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo). Los pesos no se incluyen en la APK ni en el ZIP de código.
+El instalador descarga [Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) con la [conversión ONNX INT8 de Soniqo](https://huggingface.co/soniqo/Nemotron-3.5-ASR-Streaming-Multilingual-0.6B-ONNX-INT8). Para la comparativa histórica se utilizó [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) en su [exportación ONNX INT8 de istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Whisper Turbo de OpenAI](https://huggingface.co/openai/whisper-large-v3-turbo) se usa con la [conversión de Mobius Labs](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo). Los pesos STT no se incluyen en la APK ni en el ZIP de código. Gradle descarga [Silero VAD](https://github.com/snakers4/silero-vad) (MIT, ~1,2 MiB, SHA-256 fijado) para incluirlo en la APK junto con ONNX Runtime. No hay descarga de modelos desde el móvil.
 
 ## Qué sucede al perder conexión
 
@@ -370,6 +380,8 @@ systemctl --user disable --now pi-mobile.service
 2. Guarda una copia privada de la configuración y de la firma. Aplica la nueva versión del código al directorio del proyecto. Si has recibido otro bundle, puedes comparar el contenido con `git fetch /ruta/Pi-Mobile.bundle main` y `git log --oneline HEAD..FETCH_HEAD` antes de integrar con `git merge --ff-only FETCH_HEAD`.
 3. Cierra las terminales y espera al final de las tareas. Ejecuta el instalador con las mismas opciones que usaste inicialmente. Conservará proyectos, certificados y dispositivos. Si usas un equipo sin voz, recuerda `--no-voice`.
 4. Actualiza la APK cuando el servicio esté en línea. Conserva `signing.p12` y `signing-password` para poder seguir instalando actualizaciones sobre la misma app.
+
+Pi Mobile 0.9.0 requiere **actualizar puente y APK** para el reconocimiento en directo y el filtro sin reformulación. Desde una terminal externa al puente, cuando esté libre, ejecuta `scripts/install.sh --server-only` si ya tenías llamada, o añade `--with-call` para activarla. El instalador conserva la vinculación y no borra los modelos antiguos; Parakeet y Whisper small dejan de instalarse y cargarse. Los clientes anteriores conservan el envío de frases completas. Un puente antiguo sigue aplicando su filtro y no ofrece parciales.
 
 Pi Mobile 0.8.5 renderiza Markdown, incluidas las tablas, mientras Pi escribe la respuesta. Solo requiere actualizar la APK.
 
